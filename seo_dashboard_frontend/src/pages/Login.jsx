@@ -1,16 +1,14 @@
 import { useEffect, useRef, useState } from "react";
 import { useNavigate, Link } from "react-router-dom";
 import api from "../services/api";
-import loginImg from "../assets/login.png";
 
 function Login() {
-  const [form, setForm] = useState({
-    username: "",
-    password: "",
-  });
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [showPass, setShowPass] = useState(false);
   const [errorMessage, setErrorMessage] = useState("");
   const [isLoading, setIsLoading] = useState(false);
-  const [showActivationInfo, setShowActivationInfo] = useState(false); // ✅ AJOUTÉ
+  const [showActivationInfo, setShowActivationInfo] = useState(false);
 
   const googleBtnRef = useRef(null);
   const navigate = useNavigate();
@@ -26,7 +24,7 @@ function Login() {
     window.google.accounts.id.renderButton(googleBtnRef.current, {
       theme: "outline",
       size: "large",
-      width: 320,
+      width: 280,
       text: "continue_with",
       shape: "rectangular",
     });
@@ -45,26 +43,11 @@ function Login() {
       navigate("/dashboard");
     } catch (error) {
       console.error(error);
-      
-      const errorMsg = error.response?.data?.error || 
-                       error.response?.data?.detail ||
-                       "Erreur Google login";
-      
-      if (errorMsg.includes("attente d'activation")) {
-        setErrorMessage("⏳ Votre compte Google est en attente d'activation par l'administrateur.");
-        setShowActivationInfo(true);
-      } else {
-        setErrorMessage(errorMsg);
-        setShowActivationInfo(false);
-      }
+      const errorMsg = error.response?.data?.error || "Erreur Google login";
+      setErrorMessage(errorMsg);
+      setTimeout(() => setErrorMessage(""), 3000);
     }
     setIsLoading(false);
-  };
-
-  const handleChange = (e) => {
-    setForm({ ...form, [e.target.name]: e.target.value });
-    setErrorMessage("");
-    setShowActivationInfo(false);
   };
 
   const handleSubmit = async (e) => {
@@ -74,118 +57,327 @@ function Login() {
     setShowActivationInfo(false);
 
     try {
-      const response = await api.post("/auth/login/", form);
+      const response = await api.post("/auth/login/", {
+        username: email,
+        password: password,
+      });
 
       localStorage.setItem("access", response.data.access);
       localStorage.setItem("refresh", response.data.refresh);
 
       navigate("/dashboard");
     } catch (error) {
-      console.error(error);
-      
-      const errorMsg = error.response?.data?.detail ||
-                       error.response?.data?.error ||
-                       "Erreur de connexion";
+      const errorMsg = error.response?.data?.detail || error.response?.data?.error || "Erreur de connexion";
       
       if (errorMsg.includes("attente d'activation")) {
         setErrorMessage("⏳ Votre compte est en attente d'activation par l'administrateur.");
         setShowActivationInfo(true);
-      } else if (errorMsg.includes("No active account") || errorMsg.includes("identifiants")) {
-        setErrorMessage("❌ Nom d'utilisateur ou mot de passe incorrect.");
-        setShowActivationInfo(false);
       } else {
-        setErrorMessage(errorMsg);
+        setErrorMessage("❌ Email ou mot de passe incorrect");
         setShowActivationInfo(false);
       }
+      setTimeout(() => setErrorMessage(""), 3000);
     }
     setIsLoading(false);
   };
 
+  const styles = {
+    page: {
+      minHeight: "100vh",
+      background: "linear-gradient(135deg, var(--bg-primary) 0%, var(--bg-secondary) 100%)",
+      display: "flex",
+      alignItems: "center",
+      justifyContent: "center",
+      fontFamily: "'Segoe UI', sans-serif",
+      padding: "20px",
+    },
+    container: {
+      width: "100%",
+      maxWidth: "1200px",
+      display: "flex",
+      borderRadius: "24px",
+      overflow: "hidden",
+      boxShadow: "var(--card-shadow)",
+    },
+    leftPanel: {
+      flex: 1,
+      background: "linear-gradient(135deg, var(--accent), #4f46e5)",
+      padding: "48px",
+      display: "flex",
+      flexDirection: "column",
+      justifyContent: "center",
+      color: "#fff",
+    },
+    leftTitle: {
+      fontSize: "42px",
+      fontWeight: "bold",
+      marginBottom: "20px",
+      lineHeight: 1.2,
+    },
+    leftText: {
+      fontSize: "16px",
+      opacity: 0.9,
+      marginBottom: "40px",
+      lineHeight: 1.6,
+    },
+    leftStats: {
+      display: "flex",
+      gap: "30px",
+      marginTop: "40px",
+    },
+    statBox: {
+      textAlign: "center",
+    },
+    statNum: {
+      fontSize: "28px",
+      fontWeight: "bold",
+    },
+    statLabel: {
+      fontSize: "12px",
+      opacity: 0.8,
+      marginTop: "5px",
+    },
+    rightPanel: {
+      flex: 1,
+      background: "var(--bg-secondary)",
+      padding: "48px",
+      display: "flex",
+      flexDirection: "column",
+      justifyContent: "center",
+    },
+    title: {
+      fontSize: "28px",
+      fontWeight: "bold",
+      marginBottom: "8px",
+      color: "var(--text-primary)",
+    },
+    subtitle: {
+      fontSize: "14px",
+      color: "var(--text-secondary)",
+      marginBottom: "28px",
+    },
+    inputGroup: {
+      marginBottom: "20px",
+    },
+    label: {
+      display: "block",
+      fontSize: "13px",
+      fontWeight: "500",
+      color: "var(--text-primary)",
+      marginBottom: "6px",
+    },
+    inputWrapper: {
+      display: "flex",
+      alignItems: "center",
+      border: "1px solid var(--border)",
+      borderRadius: "10px",
+      padding: "0 12px",
+      transition: "all 0.2s",
+      background: "var(--bg-primary)",
+    },
+    input: {
+      flex: 1,
+      border: "none",
+      outline: "none",
+      padding: "12px 0",
+      fontSize: "14px",
+      background: "transparent",
+      color: "var(--text-primary)",
+    },
+    eyeBtn: {
+      background: "none",
+      border: "none",
+      cursor: "pointer",
+      padding: "8px",
+      display: "flex",
+      alignItems: "center",
+      color: "var(--text-secondary)",
+    },
+    submitBtn: {
+      width: "100%",
+      padding: "12px",
+      background: "var(--accent)",
+      color: "#fff",
+      border: "none",
+      borderRadius: "10px",
+      fontSize: "15px",
+      fontWeight: "600",
+      cursor: "pointer",
+      transition: "all 0.2s",
+      marginTop: "10px",
+    },
+    submitBtnDisabled: {
+      opacity: 0.7,
+      cursor: "not-allowed",
+    },
+    googleBtn: {
+      width: "100%",
+      display: "flex",
+      alignItems: "center",
+      justifyContent: "center",
+      gap: "10px",
+      padding: "10px",
+      border: "1px solid var(--border)",
+      borderRadius: "10px",
+      background: "var(--bg-primary)",
+      fontSize: "14px",
+      fontWeight: "500",
+      cursor: "pointer",
+      marginTop: "20px",
+      color: "var(--text-primary)",
+      transition: "all 0.2s",
+    },
+    divider: {
+      display: "flex",
+      alignItems: "center",
+      gap: "12px",
+      margin: "20px 0",
+    },
+    dividerLine: {
+      flex: 1,
+      height: "1px",
+      background: "var(--border)",
+    },
+    dividerText: {
+      fontSize: "12px",
+      color: "var(--text-secondary)",
+    },
+    errorBox: {
+      background: "#fee2e2",
+      color: "#dc2626",
+      padding: "12px",
+      borderRadius: "8px",
+      marginBottom: "20px",
+      fontSize: "13px",
+      textAlign: "center",
+    },
+    activationBox: {
+      background: "#fef3c7",
+      color: "#92400e",
+      padding: "12px",
+      borderRadius: "8px",
+      marginBottom: "20px",
+      fontSize: "13px",
+      textAlign: "center",
+    },
+    forgotLink: {
+      textAlign: "center",
+      marginTop: "20px",
+      fontSize: "13px",
+    },
+    linkText: {
+      color: "var(--accent)",
+      textDecoration: "none",
+    },
+  };
+
   return (
     <div style={styles.page}>
-      <div style={styles.wrapper}>
-        <div style={styles.right}>
-          <img src={loginImg} alt="SEOmind login visual" style={styles.image} />
+      <div style={styles.container}>
+        {/* Left Panel */}
+        <div style={styles.leftPanel}>
+          <h1 style={styles.leftTitle}>
+            Bienvenue sur<br />
+            SEO<span style={{ color: "#c4b5fd" }}>mind</span>
+          </h1>
+          <p style={styles.leftText}>
+            Connectez-vous pour accéder à votre dashboard et analyser vos données SEO.
+          </p>
+          <div style={styles.leftStats}>
+            <div style={styles.statBox}>
+              <div style={styles.statNum}>10M+</div>
+              <div style={styles.statLabel}>Mots-clés suivis</div>
+            </div>
+            <div style={styles.statBox}>
+              <div style={styles.statNum}>800K</div>
+              <div style={styles.statLabel}>Utilisateurs</div>
+            </div>
+            <div style={styles.statBox}>
+              <div style={styles.statNum}>190+</div>
+              <div style={styles.statLabel}>Pays</div>
+            </div>
+          </div>
         </div>
-        <div style={styles.left}>
-          <div style={styles.formBox}>
-            <h2 style={styles.title}>Connexion</h2>
-            <p style={styles.subtitle}>Accède à ton dashboard SEOmind.</p>
 
-            {/* ✅ Message d'information pour compte en attente d'activation */}
-            {showActivationInfo && (
-              <div style={{
-                background: "#f3f4f6",
-                color: "#374151",
-                padding: "12px",
-                borderRadius: "8px",
-                marginBottom: "20px",
-                fontSize: "13px",
-                textAlign: "center",
-                border: "1px solid #e5e7eb"
-              }}>
-                📧 <strong>Compte en attente d'activation</strong><br />
-                Vous recevrez un email dès que l'administrateur aura activé votre compte.
+        {/* Right Panel - Form */}
+        <div style={styles.rightPanel}>
+          <h2 style={styles.title}>Connexion</h2>
+          <p style={styles.subtitle}>Accède à ton dashboard SEOmind</p>
+
+          {showActivationInfo && (
+            <div style={styles.activationBox}>
+              📧 Votre compte est en attente d'activation. Vous recevrez un email.
+            </div>
+          )}
+
+          {errorMessage && !showActivationInfo && (
+            <div style={styles.errorBox}>
+              {errorMessage}
+            </div>
+          )}
+
+          <form onSubmit={handleSubmit}>
+            <div style={styles.inputGroup}>
+              <label style={styles.label}>Email</label>
+              <div style={styles.inputWrapper}>
+                <input
+                  type="email"
+                  placeholder="exemple@email.com"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  style={styles.input}
+                  required
+                />
               </div>
-            )}
+            </div>
 
-            {/* ✅ Affichage des erreurs */}
-            {errorMessage && !showActivationInfo && (
-              <div style={{
-                background: errorMessage.includes("attente d'activation") ? "#fef3c7" : "#fee2e2",
-                color: errorMessage.includes("attente d'activation") ? "#92400e" : "#dc2626",
-                padding: "12px",
-                borderRadius: "8px",
-                marginBottom: "20px",
-                fontSize: "14px",
-                textAlign: "center"
-              }}>
-                {errorMessage}
+            <div style={styles.inputGroup}>
+              <label style={styles.label}>Mot de passe</label>
+              <div style={styles.inputWrapper}>
+                <input
+                  type={showPass ? "text" : "password"}
+                  placeholder="••••••••"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  style={styles.input}
+                  required
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowPass(!showPass)}
+                  style={styles.eyeBtn}
+                >
+                  {showPass ? "🙈" : "👁️"}
+                </button>
               </div>
-            )}
+            </div>
 
-            <form onSubmit={handleSubmit}>
-              <input
-                style={styles.input}
-                type="text"
-                name="username"
-                placeholder="Nom d'utilisateur"
-                value={form.username}
-                onChange={handleChange}
-                disabled={isLoading}
-                required
-              />
+            <button
+              type="submit"
+              style={{
+                ...styles.submitBtn,
+                ...(isLoading ? styles.submitBtnDisabled : {}),
+              }}
+              disabled={isLoading}
+            >
+              {isLoading ? "Connexion..." : "Se connecter"}
+            </button>
+          </form>
 
-              <input
-                style={styles.input}
-                type="password"
-                name="password"
-                placeholder="Mot de passe"
-                value={form.password}
-                onChange={handleChange}
-                disabled={isLoading}
-                required
-              />
+          <div style={styles.divider}>
+            <div style={styles.dividerLine} />
+            <span style={styles.dividerText}>ou</span>
+            <div style={styles.dividerLine} />
+          </div>
 
-              <button style={styles.button} type="submit" disabled={isLoading}>
-                {isLoading ? "Connexion en cours..." : "Se connecter"}
-              </button>
-            </form>
+          <div ref={googleBtnRef} style={{ display: "flex", justifyContent: "center" }} />
 
-            <div style={styles.separator}>Ou</div>
+          <div style={styles.forgotLink}>
+            <Link to="/forgot-password" style={styles.linkText}>Mot de passe oublié ?</Link>
+          </div>
 
-            <div
-              ref={googleBtnRef}
-              style={{ display: "flex", justifyContent: "center" }}
-            />
-
-            <p style={styles.linkText}>
-              <Link to="/forgot-password">Mot de passe oublié ?</Link>
-            </p>
-
-            <p style={styles.linkText}>
-              Pas de compte ? <Link to="/register">S'inscrire</Link>
-            </p>
+          <div style={styles.forgotLink}>
+            Pas de compte ? <Link to="/register" style={styles.linkText}>S'inscrire</Link>
           </div>
         </div>
       </div>
@@ -194,92 +386,3 @@ function Login() {
 }
 
 export default Login;
-
-const styles = {
-  page: {
-    minHeight: "100vh",
-    background: "#f5f7fb",
-    padding: "110px 30px 30px",
-    display: "flex",
-    justifyContent: "center",
-    alignItems: "center",
-    boxSizing: "border-box",
-  },
-  wrapper: {
-    width: "100%",
-    maxWidth: "1200px",
-    minHeight: "650px",
-    background: "#ffffff",
-    borderRadius: "24px",
-    overflow: "hidden",
-    boxShadow: "0 15px 40px rgba(0,0,0,0.10)",
-    display: "grid",
-    gridTemplateColumns: "1fr 1fr",
-  },
-  left: {
-    display: "flex",
-    alignItems: "center",
-    justifyContent: "center",
-    padding: "40px",
-  },
-  formBox: {
-    width: "100%",
-    maxWidth: "380px",
-  },
-  right: {
-    background: "#ffffff",
-    display: "flex",
-    alignItems: "center",
-    justifyContent: "center",
-    padding: "30px",
-  },
-  image: {
-    width: "100%",
-    maxWidth: "500px",
-    objectFit: "contain",
-  },
-  title: {
-    fontSize: "32px",
-    fontWeight: "bold",
-    marginBottom: "10px",
-    color: "#111827",
-    textAlign: "center",
-  },
-  subtitle: {
-    color: "#6b7280",
-    marginBottom: "24px",
-    textAlign: "center",
-    fontSize: "16px",
-  },
-  input: {
-    width: "100%",
-    padding: "14px 16px",
-    borderRadius: "12px",
-    border: "1px solid #d1d5db",
-    marginBottom: "14px",
-    fontSize: "15px",
-    outline: "none",
-    boxSizing: "border-box",
-  },
-  button: {
-    width: "100%",
-    background: "#0f172a",
-    color: "#fff",
-    border: "none",
-    padding: "14px 16px",
-    borderRadius: "12px",
-    fontWeight: "bold",
-    cursor: "pointer",
-    fontSize: "15px",
-  },
-  separator: {
-    margin: "22px 0",
-    textAlign: "center",
-    color: "#6b7280",
-    fontSize: "16px",
-  },
-  linkText: {
-    marginTop: "16px",
-    textAlign: "center",
-  },
-};

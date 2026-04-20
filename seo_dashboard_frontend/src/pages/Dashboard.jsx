@@ -1,8 +1,9 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, useCallback } from "react";
 import api from "../services/api";
+
 import {
-  LineChart,
-  Line,
+  AreaChart,
+  Area,
   XAxis,
   YAxis,
   CartesianGrid,
@@ -14,11 +15,22 @@ import { theme } from "../styles/theme";
 import PeriodSelector from "../components/PeriodSelector";
 import SEORecommendations from "../components/SEORecommendations";
 
+const downloadBlob = (blob, filename) => {
+  const url = window.URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.setAttribute("download", filename);
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  window.URL.revokeObjectURL(url);
+};
+
 function Dashboard() {
   const [url, setUrl] = useState("");
   const [nomSite, setNomSite] = useState("");
   const [sites, setSites] = useState([]);
-  const [currentWebsiteId, setCurrentWebsiteId] = useState(null); 
+  const [currentWebsiteId, setCurrentWebsiteId] = useState(null);
   const [properties, setProperties] = useState([]);
   const [gaData, setGaData] = useState([]);
   const [selectedPropertyId, setSelectedPropertyId] = useState("");
@@ -27,133 +39,136 @@ function Dashboard() {
   const [loading, setLoading] = useState(false);
   const [currentPeriod, setCurrentPeriod] = useState("last30Days");
   const [currentSiteUrl, setCurrentSiteUrl] = useState("");
+  const [topPages, setTopPages] = useState([]);
+  const [organicUsers, setOrganicUsers] = useState(0);
+  const [loadingTopPages, setLoadingTopPages] = useState(false);
+  const [addSiteError, setAddSiteError] = useState("");
+  const [showUsers, setShowUsers] = useState(true);
+  const [showSessions, setShowSessions] = useState(true);
+  const [showViews, setShowViews] = useState(true);
 
-  const token = localStorage.getItem("access");
+  const getAuthHeader = () => ({
+    Authorization: `Bearer ${localStorage.getItem("access")}`,
+  });
 
-  // ================= SEARCH CONSOLE =================
-  const fetchSearchConsole = async (siteUrl, startDate = null, endDate = null) => {
-    if (!siteUrl) {
-      alert("URL du site manquante");
-      return;
-    }
-
+  const fetchSearchConsole = useCallback(async (siteUrl, startDate = null, endDate = null) => {
+    if (!siteUrl) return;
     setLoading(true);
     try {
-      let url = `/search-console/data/?site_url=${encodeURIComponent(siteUrl)}`;
-      if (startDate && endDate) {
-        url += `&start_date=${startDate}&end_date=${endDate}`;
-      }
-
-      const response = await api.get(url, {
-        headers: { Authorization: `Bearer ${token}` },
-      });
-
+      let endpoint = `/search-console/data/?site_url=${encodeURIComponent(siteUrl)}`;
+      if (startDate && endDate) endpoint += `&start_date=${startDate}&end_date=${endDate}`;
+      const response = await api.get(endpoint, { headers: getAuthHeader() });
       setSeoData(response.data);
     } catch (error) {
       console.error(error);
-      alert(error.response?.data?.error || "Erreur Search Console");
+    } finally {
+      setLoading(false);
     }
-    setLoading(false);
-  };
+  }, []);
 
-  // ================= FORMAT GRAPH =================
-  const formattedChartData = [...gaData]
-    .sort((a, b) => a.date.localeCompare(b.date))
-    .map((item) => ({
-      ...item,
-      date: `${item.date.slice(6, 8)}/${item.date.slice(4, 6)}`,
-      users: Number(item.users),
-      sessions: Number(item.sessions),
-      views: Number(item.views),
-    }));
-
-  // ================= FETCH =================
-  const fetchSites = async () => {
-    const res = await api.get("/sites/", {
-      headers: { Authorization: `Bearer ${token}` },
-    });
-    setSites(res.data);
-  };
-
-  const fetchProperties = async () => {
-    const res = await api.get("/google-analytics/properties/", {
-      headers: { Authorization: `Bearer ${token}` },
-    });
-    setProperties(res.data);
-  };
-
-  const fetchGAData = async (propertyId, startDate = null, endDate = null) => {
+  const fetchGAData = useCallback(async (propertyId, startDate = null, endDate = null) => {
     setLoading(true);
     try {
-      let url = `/google-analytics/data/${propertyId}/`;
-      if (startDate && endDate) {
-        url += `?start_date=${startDate}&end_date=${endDate}`;
-      }
-
-      const res = await api.get(url, {
-        headers: { Authorization: `Bearer ${token}` },
-      });
+      let endpoint = `/google-analytics/data/${propertyId}/`;
+      if (startDate && endDate) endpoint += `?start_date=${startDate}&end_date=${endDate}`;
+      const res = await api.get(endpoint, { headers: getAuthHeader() });
       setGaData(res.data);
     } catch (error) {
       console.error(error);
-      alert("Erreur récupération données GA");
+    } finally {
+      setLoading(false);
     }
-    setLoading(false);
+  }, []);
+
+  const fetchTopPages = useCallback(async (propertyId, startDate = null, endDate = null) => {
+    setLoadingTopPages(true);
+    try {
+      let endpoint = `/top-pages/${propertyId}/`;
+      if (startDate && endDate) endpoint += `?start_date=${startDate}&end_date=${endDate}`;
+      const res = await api.get(endpoint, { headers: getAuthHeader() });
+      setTopPages(res.data);
+    } catch (error) {
+      console.error(error);
+      setTopPages([]);
+    } finally {
+      setLoadingTopPages(false);
+    }
+  }, []);
+
+  const fetchOrganicTraffic = useCallback(async (propertyId, startDate = null, endDate = null) => {
+    try {
+      let endpoint = `/organic-traffic/${propertyId}/`;
+      if (startDate && endDate) endpoint += `?start_date=${startDate}&end_date=${endDate}`;
+      const res = await api.get(endpoint, { headers: getAuthHeader() });
+      setOrganicUsers(res.data.organic_users);
+    } catch (error) {
+      console.error(error);
+      setOrganicUsers(0);
+    }
+  }, []);
+
+  const fetchSites = useCallback(async () => {
+    try {
+      const res = await api.get("/sites/", { headers: getAuthHeader() });
+      setSites(res.data);
+    } catch (error) {
+      console.error(error);
+    }
+  }, []);
+
+  const fetchProperties = async () => {
+    try {
+      const res = await api.get("/google-analytics/properties/", { headers: getAuthHeader() });
+      setProperties(res.data);
+    } catch (error) {
+      console.error(error);
+    }
   };
 
   useEffect(() => {
     fetchSites();
-  }, []);
+  }, [fetchSites]);
 
-  // ================= ADD SITE =================
   const handleAddSite = async (e) => {
     e.preventDefault();
-
-    const exists = sites.some((site) => site.url === url);
-    if (exists) {
-      alert("Ce site existe déjà !");
+    setAddSiteError("");
+    if (!url || !nomSite || !selectedPropertyId) {
+      setAddSiteError("Tous les champs sont requis.");
       return;
     }
-
+    if (sites.some((site) => site.url === url)) {
+      setAddSiteError("Ce site existe déjà !");
+      return;
+    }
     try {
       const verify = await api.post(
         "/google-analytics/verify-url/",
-        {
-          site_url: url,
-          property_id: selectedPropertyId,
-        },
-        { headers: { Authorization: `Bearer ${token}` } }
+        { site_url: url, property_id: selectedPropertyId },
+        { headers: getAuthHeader() }
       );
-
       if (!verify.data.match) {
-        alert("URL ≠ propriété GA");
+        setAddSiteError("L'URL ne correspond pas à la propriété GA sélectionnée.");
         return;
       }
-
       await api.post(
         "/add-site/",
-        {
-          url,
-          nom_site: nomSite,
-          property_id: selectedPropertyId,
-          property_name: selectedPropertyName,
-        },
-        { headers: { Authorization: `Bearer ${token}` } }
+        { url, nom_site: nomSite, property_id: selectedPropertyId, property_name: selectedPropertyName },
+        { headers: getAuthHeader() }
       );
-
-      setUrl("");
-      setNomSite("");
-      fetchSites();
+      setUrl(""); setNomSite(""); setSelectedPropertyId(""); setSelectedPropertyName("");
+      await fetchSites();
     } catch (error) {
-      alert(error.response?.data?.error || "Erreur ajout site");
+      setAddSiteError(error.response?.data?.error || "Erreur lors de l'ajout du site.");
     }
   };
 
   const handleGoogleAnalyticsConnect = async () => {
-    const res = await api.get("/google-analytics/login/", {
-      headers: { Authorization: `Bearer ${token}` },
-    });
-    window.location.href = res.data.auth_url;
+    try {
+      const res = await api.get("/google-analytics/login/", { headers: getAuthHeader() });
+      window.location.href = res.data.auth_url;
+    } catch (error) {
+      console.error(error);
+    }
   };
 
   const handlePropertyChange = (e) => {
@@ -167,10 +182,10 @@ function Dashboard() {
     setCurrentPeriod(periodKey);
     if (selectedPropertyId) {
       fetchGAData(selectedPropertyId, startDate, endDate);
+      fetchTopPages(selectedPropertyId, startDate, endDate);
+      fetchOrganicTraffic(selectedPropertyId, startDate, endDate);
     }
-    if (currentSiteUrl) {
-      fetchSearchConsole(currentSiteUrl, startDate, endDate);
-    }
+    if (currentSiteUrl) fetchSearchConsole(currentSiteUrl, startDate, endDate);
   };
 
   const handleSiteSelect = (site) => {
@@ -180,293 +195,311 @@ function Dashboard() {
     setCurrentWebsiteId(site.id);
     fetchGAData(site.property_id);
     fetchSearchConsole(site.url);
+    fetchTopPages(site.property_id);
+    fetchOrganicTraffic(site.property_id);
   };
 
-  // ================= EXPORT FUNCTIONS (MODIFIÉES) =================
-  const exportSEOCSV = async () => {
-    if (!currentWebsiteId) {
-      alert("Sélectionnez d'abord un site");
-      return;
-    }
-    
+  const handleExport = async (endpoint, filename, mimeType = null) => {
+    if (!currentWebsiteId) { alert("Sélectionnez d'abord un site"); return; }
     try {
-      const response = await api.get(`/export/seo-csv/${currentWebsiteId}/`, {
-        headers: { Authorization: `Bearer ${token}` },
-        responseType: 'blob'
-      });
-      
-      const url = window.URL.createObjectURL(new Blob([response.data]));
-      const link = document.createElement('a');
-      link.href = url;
-      link.setAttribute('download', `seo_report_${currentWebsiteId}.csv`);
-      document.body.appendChild(link);
-      link.click();
-      link.remove();
-      window.URL.revokeObjectURL(url);
+      const response = await api.get(endpoint, { headers: getAuthHeader(), responseType: "blob" });
+      const blob = mimeType ? new Blob([response.data], { type: mimeType }) : new Blob([response.data]);
+      downloadBlob(blob, filename);
     } catch (error) {
       console.error(error);
-      alert("Erreur lors de l'export CSV");
+      alert("Erreur lors de l'export : " + (error.response?.data?.error || error.message));
     }
   };
 
-  const exportAnalyticsCSV = async () => {
-    if (!currentWebsiteId) {
-      alert("Sélectionnez d'abord un site");
-      return;
-    }
-    
-    try {
-      const response = await api.get(`/export/analytics-csv/${currentWebsiteId}/`, {
-        headers: { Authorization: `Bearer ${token}` },
-        responseType: 'blob'
-      });
-      
-      const url = window.URL.createObjectURL(new Blob([response.data]));
-      const link = document.createElement('a');
-      link.href = url;
-      link.setAttribute('download', `analytics_report_${currentWebsiteId}.csv`);
-      document.body.appendChild(link);
-      link.click();
-      link.remove();
-      window.URL.revokeObjectURL(url);
-    } catch (error) {
-      console.error(error);
-      alert("Erreur lors de l'export CSV");
-    }
-  };
+  const exportSEOCSV = () => handleExport(`/export/seo-csv/${currentWebsiteId}/`, `seo_report_${currentWebsiteId}.csv`);
+  const exportAnalyticsCSV = () => handleExport(`/export/analytics-csv/${currentWebsiteId}/`, `analytics_report_${currentWebsiteId}.csv`);
+  const exportFullPDF = () => handleExport(`/export/full-pdf/${currentWebsiteId}/`, `seo_full_report_${currentWebsiteId}.pdf`, "application/pdf");
 
-  const exportFullPDF = async () => {
-    if (!currentWebsiteId) {
-      alert("Sélectionnez d'abord un site");
-      return;
-    }
-    
-    try {
-      const response = await api.get(`/export/full-pdf/${currentWebsiteId}/`, {
-        headers: { Authorization: `Bearer ${token}` },
-        responseType: 'blob'
-      });
-      
-      const url = window.URL.createObjectURL(new Blob([response.data], { type: 'application/pdf' }));
-      const link = document.createElement('a');
-      link.href = url;
-      link.setAttribute('download', `seo_full_report_${currentWebsiteId}.pdf`);
-      document.body.appendChild(link);
-      link.click();
-      link.remove();
-      window.URL.revokeObjectURL(url);
-    } catch (error) {
-      console.error(error);
-      alert("Erreur lors de l'export PDF: " + (error.response?.data?.error || error.message));
-    }
-  };
+  // ─── DONNÉES TRAITÉES ─────────────────────────────────────────────────────
+  const formattedChartData = [...gaData]
+    .sort((a, b) => a.date.localeCompare(b.date))
+    .map((item) => ({
+      ...item,
+      date: `${item.date.slice(6, 8)}/${item.date.slice(4, 6)}`,
+      users: Number(item.users),
+      sessions: Number(item.sessions),
+      views: Number(item.views),
+    }));
 
-  // ================= STYLES =================
+  // Déduplication par titre + filtre + tri décroissant
+  const seenTitles = new Set();
+  const validTopPages = topPages
+    .filter((page) => {
+      if (!page.path || page.path === "/" || page.path.startsWith("/_")) return false;
+      if (page.title?.includes("The land of fitness")) return false;
+      if (seenTitles.has(page.title)) return false;
+      seenTitles.add(page.title);
+      return true;
+    })
+    .sort((a, b) => b.views - a.views);
+
+  const totalUsers = gaData.reduce((sum, day) => sum + (Number(day.users) || 0), 0);
+  const totalSessions = gaData.reduce((sum, day) => sum + (Number(day.sessions) || 0), 0);
+  const totalViews = gaData.reduce((sum, day) => sum + (Number(day.views) || 0), 0);
+  const bounceRateValues = gaData.map((item) => Number(item.bounceRate)).filter((r) => !isNaN(r) && r != null);
+  const avgBounceRate = bounceRateValues.length > 0
+    ? (bounceRateValues.reduce((a, b) => a + b, 0) / bounceRateValues.length) * 100
+    : null;
+
+  // ─── STYLES ────────────────────────────────────────────────────────────────
   const styles = {
     searchContainer: {
-      background: "#fff",
-      padding: "20px",
-      borderRadius: "12px",
-      marginTop: "20px",
-      boxShadow: "0 6px 18px rgba(0,0,0,0.08)",
-      overflowX: "auto",
+      background: "var(--bg-secondary)", padding: "20px", borderRadius: "12px",
+      marginTop: "20px", border: "1px solid var(--border)", overflowX: "auto",
     },
-    table: {
-      width: "100%",
-      borderCollapse: "collapse",
-      minWidth: "500px",
-    },
+    table: { width: "100%", borderCollapse: "collapse", minWidth: "500px" },
     th: {
-      background: "#f3f4f6",
-      padding: "12px",
-      textAlign: "left",
-      fontWeight: "bold",
-      borderBottom: "2px solid #e5e7eb",
+      background: "var(--bg-secondary)", padding: "12px 14px", textAlign: "left",
+      fontWeight: "600", fontSize: "12px", textTransform: "uppercase",
+      letterSpacing: "0.5px", borderBottom: "2px solid var(--border)",
+      color: "var(--text-secondary)",
     },
     td: {
-      padding: "12px",
-      borderBottom: "1px solid #eee",
-      textAlign: "left",
+      padding: "12px 14px", borderBottom: "1px solid var(--border)",
+      textAlign: "left", color: "var(--text-primary)", fontSize: "14px",
     },
-    colKeyword: { width: "40%" },
-    colClicks: { width: "15%" },
-    colImpressions: { width: "15%" },
-    colCtr: { width: "15%" },
-    colPosition: { width: "15%" },
     siteButton: {
-      marginLeft: "10px",
-      padding: "5px 10px",
-      background: "#e5e7eb",
-      border: "none",
-      borderRadius: "6px",
-      cursor: "pointer",
+      marginLeft: "10px", padding: "5px 10px", background: "var(--bg-secondary)",
+      border: "1px solid var(--border)", borderRadius: "6px",
+      cursor: "pointer", color: "var(--text-primary)",
     },
-    exportButtons: {
-      display: "flex",
-      gap: "10px",
-      marginBottom: "20px",
-      flexWrap: "wrap",
-      justifyContent: "center",
-    },
-    exportBtnSEO: {
-      background: "#10b981",
-      color: "#fff",
-      border: "none",
-      padding: "10px 16px",
-      borderRadius: "8px",
-      cursor: "pointer",
-      fontWeight: "bold",
-    },
-    exportBtnAnalytics: {
-      background: "#3b82f6",
-      color: "#fff",
-      border: "none",
-      padding: "10px 16px",
-      borderRadius: "8px",
-      cursor: "pointer",
-      fontWeight: "bold",
-    },
-    exportBtnPDF: {
-      background: "#ef4444",
-      color: "#fff",
-      border: "none",
-      padding: "10px 16px",
-      borderRadius: "8px",
-      cursor: "pointer",
-      fontWeight: "bold",
-    },
+    exportButtons: { display: "flex", gap: "10px", marginBottom: "20px", flexWrap: "wrap", justifyContent: "center" },
+    exportBtnSEO: { background: "#10b981", color: "#fff", border: "none", padding: "10px 16px", borderRadius: "8px", cursor: "pointer", fontWeight: "bold" },
+    exportBtnAnalytics: { background: "#3b82f6", color: "#fff", border: "none", padding: "10px 16px", borderRadius: "8px", cursor: "pointer", fontWeight: "bold" },
+    exportBtnPDF: { background: "#ef4444", color: "#fff", border: "none", padding: "10px 16px", borderRadius: "8px", cursor: "pointer", fontWeight: "bold" },
+    cards: { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(160px, 1fr))", gap: "20px", marginBottom: "20px" },
+    cardStat: { background: "var(--bg-secondary)", padding: "20px", borderRadius: "12px", border: "1px solid var(--border)", textAlign: "center", color: "var(--text-primary)" },
+    graphHeader: { display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "20px", flexWrap: "wrap", gap: "15px" },
+    filterGroup: { display: "flex", gap: "15px" },
+    filterLabel: { display: "flex", alignItems: "center", gap: "5px", fontSize: "13px", cursor: "pointer", color: "var(--text-primary)" },
+    miniStats: { display: "flex", justifyContent: "space-around", marginTop: "20px", padding: "15px", background: "var(--bg-primary)", borderRadius: "12px", flexWrap: "wrap", gap: "15px" },
+    miniStatItem: { textAlign: "center" },
+    miniStatValue: { fontSize: "20px", fontWeight: "bold" },
+    miniStatLabel: { fontSize: "12px", color: "var(--text-secondary)" },
+    errorText: { color: "#dc2626", fontSize: "13px", marginTop: "8px", background: "#fee2e2", padding: "8px 12px", borderRadius: "8px" },
+    emptyText: { color: "var(--text-secondary)", fontSize: "14px" },
   };
 
   return (
     <div style={theme.page}>
       <div style={theme.container}>
+
         {/* HEADER */}
         <div style={theme.dashboardCard}>
-          <h2>
-            Dashboard SEO<span style={{ color: "#6366f1" }}>mind</span>
+          <h2 style={{ color: "var(--text-primary)" }}>
+            Dashboard SEO<span style={{ color: "var(--accent)" }}>mind</span>
           </h2>
-
           <div style={theme.rowButtons}>
-            <button style={theme.secondaryButton} onClick={handleGoogleAnalyticsConnect}>
-              🔗 Connecter Google Analytics
-            </button>
-
-            <button style={theme.secondaryButton} onClick={fetchProperties}>
-              📋 Charger propriétés
-            </button>
+            <button style={theme.secondaryButton} onClick={handleGoogleAnalyticsConnect}>Connecter Google Analytics</button>
+            <button style={theme.secondaryButton} onClick={fetchProperties}>Charger propriétés</button>
           </div>
         </div>
 
         {/* ADD SITE */}
         <div style={theme.dashboardCard}>
-          <h3>Ajouter un site</h3>
-
+          <h3 style={{ color: "var(--text-primary)" }}>Ajouter un site</h3>
           <form onSubmit={handleAddSite}>
-            <input
-              style={theme.input}
-              placeholder="URL"
-              value={url}
-              onChange={(e) => setUrl(e.target.value)}
-            />
-
-            <input
-              style={theme.input}
-              placeholder="Nom"
-              value={nomSite}
-              onChange={(e) => setNomSite(e.target.value)}
-            />
-
-            <select style={theme.select} onChange={handlePropertyChange}>
-              <option>Choisir propriété</option>
+            <input style={theme.input} placeholder="URL du site *" value={url} onChange={(e) => setUrl(e.target.value)} />
+            <input style={theme.input} placeholder="Nom du site *" value={nomSite} onChange={(e) => setNomSite(e.target.value)} />
+            <select style={theme.select} value={selectedPropertyId} onChange={handlePropertyChange}>
+              <option value="">Choisir propriété GA *</option>
               {properties.map((p) => (
-                <option key={p.property_id} value={p.property_id}>
-                  {p.display_name}
-                </option>
+                <option key={p.property_id} value={p.property_id}>{p.display_name}</option>
               ))}
             </select>
-
-            <button style={theme.button}>Ajouter</button>
+            {addSiteError && <div style={styles.errorText}>{addSiteError}</div>}
+            <button style={theme.button} type="submit">Ajouter</button>
           </form>
         </div>
 
         {/* SITES */}
         <div style={theme.dashboardCard}>
-          <h3>Sites</h3>
-
+          <h3 style={{ color: "var(--text-primary)" }}>Sites</h3>
+          {sites.length === 0 && <p style={styles.emptyText}>Aucun site ajouté pour l'instant.</p>}
           {sites.map((site) => (
             <div key={site.id} style={theme.siteItem}>
-              <strong>{site.nom_site}</strong>
-
-              <button style={styles.siteButton} onClick={() => handleSiteSelect(site)}>
-                📊 Sélectionner
+              <strong style={{ color: "var(--text-primary)" }}>{site.nom_site}</strong>
+              <span style={{ color: "var(--text-secondary)" }}> — {site.url}</span>
+              <button
+                style={{ ...styles.siteButton, ...(currentWebsiteId === site.id ? { background: "var(--accent)", color: "#fff", borderColor: "var(--accent)" } : {}) }}
+                onClick={() => handleSiteSelect(site)}
+              >
+                {currentWebsiteId === site.id ? "Sélectionné" : "Sélectionner"}
               </button>
             </div>
           ))}
         </div>
 
-        {/* BOUTONS D'EXPORT */}
+        {/* EXPORT */}
         <div style={styles.exportButtons}>
-          <button style={styles.exportBtnSEO} onClick={exportSEOCSV}>
-            📊 Exporter SEO (CSV)
-          </button>
-          <button style={styles.exportBtnAnalytics} onClick={exportAnalyticsCSV}>
-            📈 Exporter Analytics (CSV)
-          </button>
-          <button style={styles.exportBtnPDF} onClick={exportFullPDF}>
-            📄 Exporter Rapport complet (PDF)
-          </button>
+          <button style={styles.exportBtnSEO} onClick={exportSEOCSV}>Exporter SEO (CSV)</button>
+          <button style={styles.exportBtnAnalytics} onClick={exportAnalyticsCSV}>Exporter Analytics (CSV)</button>
+          <button style={styles.exportBtnPDF} onClick={exportFullPDF}>Exporter Rapport complet (PDF)</button>
         </div>
 
-        {/* SÉLECTEUR DE PÉRIODE */}
+        {/* PÉRIODE */}
         <PeriodSelector onPeriodChange={handlePeriodChange} currentPeriod={currentPeriod} />
 
-        {/* GRAPH */}
+        {/* KPI CARDS */}
+        <div style={styles.cards}>
+          {[
+            { label: "Utilisateurs", value: totalUsers },
+            { label: "Sessions", value: totalSessions },
+            { label: "Pages vues", value: totalViews },
+            { label: "Taux de rebond", value: avgBounceRate !== null ? `${avgBounceRate.toFixed(1)}%` : "N/A" },
+            { label: "Trafic organique", value: organicUsers },
+          ].map(({ label, value }) => (
+            <div key={label} style={styles.cardStat}>
+              <h4 style={{ margin: "0 0 8px", fontSize: "13px", color: "var(--text-secondary)" }}>{label}</h4>
+              <p style={{ margin: 0, fontSize: "22px", fontWeight: "bold" }}>{value}</p>
+            </div>
+          ))}
+        </div>
+
+        {/* GRAPHIQUE TRAFIC */}
         <div style={theme.dashboardCard}>
-          <h3>Graphique</h3>
+          <div style={styles.graphHeader}>
+            <h3 style={{ color: "var(--text-primary)", margin: 0 }}>Évolution du trafic</h3>
+            <div style={styles.filterGroup}>
+              {[
+                { key: "u", state: showUsers, setter: setShowUsers, color: "#6366f1", label: "Utilisateurs" },
+                { key: "s", state: showSessions, setter: setShowSessions, color: "#10b981", label: "Sessions" },
+                { key: "v", state: showViews, setter: setShowViews, color: "#f59e0b", label: "Pages vues" },
+              ].map(({ key, state, setter, color, label }) => (
+                <label key={key} style={styles.filterLabel}>
+                  <input type="checkbox" checked={state} onChange={() => setter(!state)} />
+                  <span style={{ color }}>{label}</span>
+                </label>
+              ))}
+            </div>
+          </div>
 
-          {loading && <p>Chargement des données...</p>}
+          {loading && <p style={styles.emptyText}>Chargement des données...</p>}
+          {!loading && formattedChartData.length === 0 && (
+            <p style={styles.emptyText}>Aucune donnée disponible pour cette période.</p>
+          )}
+          {!loading && formattedChartData.length > 0 && (
+            <>
+              <ResponsiveContainer width="100%" height={350}>
+                <AreaChart data={formattedChartData} margin={{ top: 5, right: 30, left: 20, bottom: 5 }}>
+                  <defs>
+                    {[{ id: "colorUsers", color: "#6366f1" }, { id: "colorSessions", color: "#10b981" }, { id: "colorViews", color: "#f59e0b" }].map(({ id, color }) => (
+                      <linearGradient key={id} id={id} x1="0" y1="0" x2="0" y2="1">
+                        <stop offset="5%" stopColor={color} stopOpacity={0.3} />
+                        <stop offset="95%" stopColor={color} stopOpacity={0} />
+                      </linearGradient>
+                    ))}
+                  </defs>
+                  <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" />
+                  <XAxis dataKey="date" stroke="var(--text-secondary)" tick={{ fill: "var(--text-secondary)" }} />
+                  <YAxis stroke="var(--text-secondary)" tick={{ fill: "var(--text-secondary)" }} />
+                  <Tooltip
+                    contentStyle={{ backgroundColor: "var(--bg-secondary)", borderColor: "var(--border)", color: "var(--text-primary)", borderRadius: "8px", padding: "10px" }}
+                    formatter={(value, name) => {
+                      const names = { users: "Utilisateurs", sessions: "Sessions", views: "Pages vues" };
+                      return [`${value}`, names[name] || name];
+                    }}
+                  />
+                  <Legend wrapperStyle={{ color: "var(--text-primary)" }}
+                    formatter={(v) => ({ users: "Utilisateurs", sessions: "Sessions", views: "Pages vues" }[v] || v)} />
+                  {showUsers && <Area type="monotone" dataKey="users" stroke="#6366f1" strokeWidth={2} fill="url(#colorUsers)" dot={{ r: 3, fill: "#6366f1" }} activeDot={{ r: 5 }} />}
+                  {showSessions && <Area type="monotone" dataKey="sessions" stroke="#10b981" strokeWidth={2} fill="url(#colorSessions)" dot={{ r: 3, fill: "#10b981" }} activeDot={{ r: 5 }} />}
+                  {showViews && <Area type="monotone" dataKey="views" stroke="#f59e0b" strokeWidth={2} fill="url(#colorViews)" dot={{ r: 3, fill: "#f59e0b" }} activeDot={{ r: 5 }} />}
+                </AreaChart>
+              </ResponsiveContainer>
+              <div style={styles.miniStats}>
+                {[{ color: "#6366f1", key: "users", label: "Total Utilisateurs" }, { color: "#10b981", key: "sessions", label: "Total Sessions" }, { color: "#f59e0b", key: "views", label: "Total Pages vues" }].map(({ color, key, label }) => (
+                  <div key={key} style={styles.miniStatItem}>
+                    <div style={{ ...styles.miniStatValue, color }}>{formattedChartData.reduce((sum, d) => sum + (d[key] || 0), 0)}</div>
+                    <div style={styles.miniStatLabel}>{label}</div>
+                  </div>
+                ))}
+              </div>
+            </>
+          )}
+        </div>
 
-          <ResponsiveContainer width="100%" height={300}>
-            <LineChart data={formattedChartData}>
-              <CartesianGrid strokeDasharray="3 3" />
-              <XAxis dataKey="date" />
-              <YAxis />
-              <Tooltip />
-              <Legend />
-              <Line type="monotone" dataKey="users" stroke="#6366f1" strokeWidth={2} />
-              <Line type="monotone" dataKey="sessions" stroke="#10b981" strokeWidth={2} />
-              <Line type="monotone" dataKey="views" stroke="#f59e0b" strokeWidth={2} />
-            </LineChart>
-          </ResponsiveContainer>
+        {/* TOP PAGES */}
+        <div style={theme.dashboardCard}>
+          <h3 style={{ color: "var(--text-primary)", marginTop: 0, marginBottom: "20px" }}>
+            Pages les plus consultées
+          </h3>
+
+          {loadingTopPages && <p style={styles.emptyText}>Chargement des pages...</p>}
+
+          {!loadingTopPages && validTopPages.length === 0 && (
+            <p style={styles.emptyText}>Aucune donnée disponible.</p>
+          )}
+
+          {!loadingTopPages && validTopPages.length > 0 && (
+            <div style={{ overflowX: "auto" }}>
+              <table style={{ ...styles.table, minWidth: "600px" }}>
+                <thead>
+                  <tr>
+                    <th style={styles.th}>Page</th>
+                    <th style={styles.th}>Chemin</th>
+                    <th style={{ ...styles.th, textAlign: "right", whiteSpace: "nowrap" }}>Vues</th>
+                    <th style={{ ...styles.th, width: "200px" }}>Popularité</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {validTopPages.slice(0, 8).map((page, index) => {
+                    const maxViews = validTopPages[0]?.views || 1;
+                    const barWidth = Math.round((page.views / maxViews) * 100);
+                    const barColor = barWidth > 66 ? "#10b981" : barWidth > 33 ? "#6366f1" : "#f59e0b";
+                    return (
+                      <tr key={index}>
+                        <td style={{ ...styles.td, maxWidth: "220px" }}>
+                          <span title={page.title} style={{ display: "block", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", fontWeight: "500" }}>
+                            {page.title}
+                          </span>
+                        </td>
+                        <td style={styles.td}>
+                          <span style={{ fontSize: "12px", color: "var(--text-secondary)", fontFamily: "monospace" }}>
+                            {page.path}
+                          </span>
+                        </td>
+                        <td style={{ ...styles.td, textAlign: "right", fontWeight: "600", color: "#6366f1", whiteSpace: "nowrap" }}>
+                          {page.views.toLocaleString()}
+                        </td>
+                        <td style={styles.td}>
+                          <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+                            <div style={{ flex: 1, background: "var(--bg-primary)", borderRadius: "4px", height: "8px", overflow: "hidden" }}>
+                              <div style={{ height: "100%", width: `${barWidth}%`, background: barColor, borderRadius: "4px", transition: "width 0.4s ease" }} />
+                            </div>
+                            <span style={{ fontSize: "11px", color: "var(--text-secondary)", minWidth: "32px" }}>
+                              {barWidth}%
+                            </span>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
         </div>
 
         {/* SEO TABLE */}
         <div style={styles.searchContainer}>
-          <h3>Search Console</h3>
-
-          {loading && <p>Chargement des données SEO...</p>}
-
-          {!loading && seoData.length === 0 && (
-            <p>Aucune donnée SEO disponible pour cette période.</p>
-          )}
-
+          <h3 style={{ color: "var(--text-primary)", marginTop: 0 }}>Search Console — Mots-clés</h3>
+          {loading && <p style={styles.emptyText}>Chargement des données SEO...</p>}
+          {!loading && seoData.length === 0 && <p style={styles.emptyText}>Aucune donnée SEO disponible pour cette période.</p>}
           {!loading && seoData.length > 0 && (
             <table style={styles.table}>
               <colgroup>
-                <col style={styles.colKeyword} />
-                <col style={styles.colClicks} />
-                <col style={styles.colImpressions} />
-                <col style={styles.colCtr} />
-                <col style={styles.colPosition} />
+                <col style={{ width: "40%" }} /><col style={{ width: "15%" }} />
+                <col style={{ width: "15%" }} /><col style={{ width: "15%" }} />
+                <col style={{ width: "15%" }} />
               </colgroup>
               <thead>
-                <tr>
-                  <th style={styles.th}>Mot-clé</th>
-                  <th style={styles.th}>Clics</th>
-                  <th style={styles.th}>Impressions</th>
-                  <th style={styles.th}>CTR</th>
-                  <th style={styles.th}>Position</th>
-                </tr>
+                <tr>{["Mot-clé", "Clics", "Impressions", "CTR", "Position"].map((h) => <th key={h} style={styles.th}>{h}</th>)}</tr>
               </thead>
               <tbody>
                 {seoData.map((row, i) => (
@@ -485,11 +518,9 @@ function Dashboard() {
 
         {/* RECOMMANDATIONS SEO */}
         {currentWebsiteId && (
-          <SEORecommendations 
-            websiteId={currentWebsiteId} 
-            token={token} 
-          />
+          <SEORecommendations websiteId={currentWebsiteId} token={localStorage.getItem("access")} />
         )}
+
       </div>
     </div>
   );

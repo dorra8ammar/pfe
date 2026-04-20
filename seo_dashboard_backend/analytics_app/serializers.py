@@ -1,5 +1,5 @@
 from rest_framework import serializers
-from .models import Website, Analysis, Recommendation
+from .models import Website, Analysis, Recommendation, SEORecommendation
 
 
 class WebsiteSerializer(serializers.ModelSerializer):
@@ -17,4 +17,10 @@ class AnalysisSerializer(serializers.ModelSerializer):
 class RecommendationSerializer(serializers.ModelSerializer):
     class Meta:
         model = Recommendation
+        fields = '__all__'
+
+
+class SEORecommendationSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = SEORecommendation
         fields = '__all__'

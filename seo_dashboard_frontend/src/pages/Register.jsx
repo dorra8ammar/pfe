@@ -1,76 +1,214 @@
 import { useState } from "react";
 import { useNavigate, Link } from "react-router-dom";
 import api from "../services/api";
-import { theme } from "../styles/theme";
 
 function Register() {
-  const [form, setForm] = useState({
-    username: "",
-    email: "",
-    password: "",
-  });
-  const [isRegistered, setIsRegistered] = useState(false);
+  const [username, setUsername] = useState("");
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [showPass, setShowPass] = useState(false);
   const [errorMessage, setErrorMessage] = useState("");
+  const [isLoading, setIsLoading] = useState(false);
+  const [isRegistered, setIsRegistered] = useState(false);
 
   const navigate = useNavigate();
 
-  const handleChange = (e) => {
-    setForm({ ...form, [e.target.name]: e.target.value });
-    setErrorMessage("");
-  };
-
   const handleSubmit = async (e) => {
     e.preventDefault();
+    setIsLoading(true);
+    setErrorMessage("");
 
     try {
-      const response = await api.post("/auth/register/", form);
-      
-      if (response.data.message) {
-        setIsRegistered(true);
-      } else {
-        alert("Inscription réussie");
-        navigate("/");
-      }
+      await api.post("/auth/register/", {
+        username: username,
+        email: email,
+        password: password,
+      });
+      setIsRegistered(true);
     } catch (error) {
-      console.error(error);
-      
-      if (error.response?.data?.error) {
-        setErrorMessage(error.response.data.error);
-      } else if (error.response?.data?.username) {
-        setErrorMessage(`Nom d'utilisateur: ${error.response.data.username[0]}`);
-      } else if (error.response?.data?.email) {
-        setErrorMessage(`Email: ${error.response.data.email[0]}`);
-      } else {
-        setErrorMessage("Erreur lors de l'inscription. Vérifiez vos informations.");
-      }
+      setErrorMessage(error.response?.data?.error || "Erreur lors de l'inscription");
+      setTimeout(() => setErrorMessage(""), 3000);
     }
+    setIsLoading(false);
   };
 
-  // ✅ Écran d'attente d'activation (couleurs modifiées)
+  const styles = {
+    page: {
+      minHeight: "100vh",
+      background: "linear-gradient(135deg, var(--bg-primary) 0%, var(--bg-secondary) 100%)",
+      display: "flex",
+      alignItems: "center",
+      justifyContent: "center",
+      fontFamily: "'Segoe UI', sans-serif",
+      padding: "20px",
+    },
+    container: {
+      width: "100%",
+      maxWidth: "1200px",
+      display: "flex",
+      borderRadius: "24px",
+      overflow: "hidden",
+      boxShadow: "var(--card-shadow)",
+    },
+    leftPanel: {
+      flex: 1,
+      background: "linear-gradient(135deg, var(--accent), #4f46e5)",
+      padding: "48px",
+      display: "flex",
+      flexDirection: "column",
+      justifyContent: "center",
+      color: "#fff",
+    },
+    leftTitle: {
+      fontSize: "42px",
+      fontWeight: "bold",
+      marginBottom: "20px",
+      lineHeight: 1.2,
+    },
+    leftText: {
+      fontSize: "16px",
+      opacity: 0.9,
+      marginBottom: "40px",
+      lineHeight: 1.6,
+    },
+    leftStats: {
+      display: "flex",
+      gap: "30px",
+      marginTop: "40px",
+    },
+    statBox: {
+      textAlign: "center",
+    },
+    statNum: {
+      fontSize: "28px",
+      fontWeight: "bold",
+    },
+    statLabel: {
+      fontSize: "12px",
+      opacity: 0.8,
+      marginTop: "5px",
+    },
+    rightPanel: {
+      flex: 1,
+      background: "var(--bg-secondary)",
+      padding: "48px",
+      display: "flex",
+      flexDirection: "column",
+      justifyContent: "center",
+    },
+    title: {
+      fontSize: "28px",
+      fontWeight: "bold",
+      marginBottom: "8px",
+      color: "var(--text-primary)",
+    },
+    subtitle: {
+      fontSize: "14px",
+      color: "var(--text-secondary)",
+      marginBottom: "28px",
+    },
+    inputGroup: {
+      marginBottom: "20px",
+    },
+    label: {
+      display: "block",
+      fontSize: "13px",
+      fontWeight: "500",
+      color: "var(--text-primary)",
+      marginBottom: "6px",
+    },
+    inputWrapper: {
+      display: "flex",
+      alignItems: "center",
+      border: "1px solid var(--border)",
+      borderRadius: "10px",
+      padding: "0 12px",
+      transition: "all 0.2s",
+      background: "var(--bg-primary)",
+    },
+    input: {
+      flex: 1,
+      border: "none",
+      outline: "none",
+      padding: "12px 0",
+      fontSize: "14px",
+      background: "transparent",
+      color: "var(--text-primary)",
+    },
+    eyeBtn: {
+      background: "none",
+      border: "none",
+      cursor: "pointer",
+      padding: "8px",
+      display: "flex",
+      alignItems: "center",
+      color: "var(--text-secondary)",
+    },
+    submitBtn: {
+      width: "100%",
+      padding: "12px",
+      background: "var(--accent)",
+      color: "#fff",
+      border: "none",
+      borderRadius: "10px",
+      fontSize: "15px",
+      fontWeight: "600",
+      cursor: "pointer",
+      transition: "all 0.2s",
+      marginTop: "10px",
+    },
+    submitBtnDisabled: {
+      opacity: 0.7,
+      cursor: "not-allowed",
+    },
+    errorBox: {
+      background: "#fee2e2",
+      color: "#dc2626",
+      padding: "12px",
+      borderRadius: "8px",
+      marginBottom: "20px",
+      fontSize: "13px",
+      textAlign: "center",
+    },
+    successBox: {
+      background: "#d1fae5",
+      color: "#065f46",
+      padding: "12px",
+      borderRadius: "8px",
+      marginBottom: "20px",
+      fontSize: "13px",
+      textAlign: "center",
+    },
+    loginLink: {
+      textAlign: "center",
+      marginTop: "20px",
+      fontSize: "13px",
+      color: "var(--text-secondary)",
+    },
+    linkText: {
+      color: "var(--accent)",
+      textDecoration: "none",
+    },
+  };
+
   if (isRegistered) {
     return (
-      <div style={theme.centerPage}>
-        <div style={theme.card}>
-          <h2 style={{ ...theme.title, color: "#9333ea" }}>✅ Inscription en attente</h2> {/* 🔥 Mauve */}
-          
-          <div style={{ textAlign: "center", marginTop: "20px" }}>
-            <p style={{ fontSize: "16px", marginBottom: "15px" }}>
-              Votre compte a été créé avec succès.
+      <div style={styles.page}>
+        <div style={styles.container}>
+          <div style={styles.leftPanel}>
+            <h1 style={styles.leftTitle}>
+              Bienvenue sur<br />
+              SEO<span style={{ color: "#c4b5fd" }}>mind</span>
+            </h1>
+          </div>
+          <div style={styles.rightPanel}>
+            <div style={styles.successBox}>
+              ✅ Compte créé avec succès ! En attente d'activation par l'administrateur.
+            </div>
+            <p style={{ color: "var(--text-secondary)", textAlign: "center", marginBottom: "20px" }}>
+              Vous recevrez un email dès que votre compte sera activé.
             </p>
-            <p style={{ 
-              background: "#f3f4f6",  /* 🔥 Gris clair (remplace jaune) */
-              padding: "12px", 
-              borderRadius: "8px",
-              color: "#374151",        /* 🔥 Gris foncé pour le texte */
-              marginBottom: "20px"
-            }}>
-              ⏳ <strong>En attente d'activation par l'administrateur.</strong>
-            </p>
-            <p style={{ color: "#6b7280", fontSize: "14px", marginBottom: "25px" }}>
-              Vous recevrez un email dès que votre compte sera activé.<br />
-              Vous pourrez alors vous connecter.
-            </p>
-            <Link to="/" style={theme.button}>
+            <Link to="/login" style={{ ...styles.submitBtn, textAlign: "center", textDecoration: "none", display: "block" }}>
               Retour à la connexion
             </Link>
           </div>
@@ -80,64 +218,110 @@ function Register() {
   }
 
   return (
-    <div style={theme.centerPage}>
-      <div style={theme.card}>
-        <h2 style={theme.title}>Inscription</h2>
-        <p style={theme.subtitle}>Crée ton compte pour accéder au dashboard.</p>
-
-        {errorMessage && (
-          <div style={{
-            background: "#fee2e2",
-            color: "#dc2626",
-            padding: "10px",
-            borderRadius: "8px",
-            marginBottom: "15px",
-            fontSize: "14px",
-            textAlign: "center"
-          }}>
-            ❌ {errorMessage}
+    <div style={styles.page}>
+      <div style={styles.container}>
+        {/* Left Panel */}
+        <div style={styles.leftPanel}>
+          <h1 style={styles.leftTitle}>
+            Rejoignez<br />
+            SEO<span style={{ color: "#c4b5fd" }}>mind</span>
+          </h1>
+          <p style={styles.leftText}>
+            Créez votre compte gratuitement et découvrez comment booster votre visibilité en ligne.
+          </p>
+          <div style={styles.leftStats}>
+            <div style={styles.statBox}>
+              <div style={styles.statNum}>10M+</div>
+              <div style={styles.statLabel}>Mots-clés suivis</div>
+            </div>
+            <div style={styles.statBox}>
+              <div style={styles.statNum}>800K</div>
+              <div style={styles.statLabel}>Utilisateurs</div>
+            </div>
+            <div style={styles.statBox}>
+              <div style={styles.statNum}>190+</div>
+              <div style={styles.statLabel}>Pays</div>
+            </div>
           </div>
-        )}
+        </div>
 
-        <form onSubmit={handleSubmit}>
-          <input
-            style={theme.input}
-            type="text"
-            name="username"
-            placeholder="Nom d'utilisateur"
-            value={form.username}
-            onChange={handleChange}
-            required
-          />
+        {/* Right Panel - Form */}
+        <div style={styles.rightPanel}>
+          <h2 style={styles.title}>Inscription</h2>
+          <p style={styles.subtitle}>Crée ton compte gratuitement</p>
 
-          <input
-            style={theme.input}
-            type="email"
-            name="email"
-            placeholder="Email"
-            value={form.email}
-            onChange={handleChange}
-            required
-          />
+          {errorMessage && (
+            <div style={styles.errorBox}>
+              {errorMessage}
+            </div>
+          )}
 
-          <input
-            style={theme.input}
-            type="password"
-            name="password"
-            placeholder="Mot de passe"
-            value={form.password}
-            onChange={handleChange}
-            required
-          />
+          <form onSubmit={handleSubmit}>
+            <div style={styles.inputGroup}>
+              <label style={styles.label}>Nom d'utilisateur</label>
+              <div style={styles.inputWrapper}>
+                <input
+                  type="text"
+                  placeholder="johndoe"
+                  value={username}
+                  onChange={(e) => setUsername(e.target.value)}
+                  style={styles.input}
+                  required
+                />
+              </div>
+            </div>
 
-          <button style={theme.button} type="submit">
-            S'inscrire
-          </button>
-        </form>
+            <div style={styles.inputGroup}>
+              <label style={styles.label}>Email</label>
+              <div style={styles.inputWrapper}>
+                <input
+                  type="email"
+                  placeholder="exemple@email.com"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  style={styles.input}
+                  required
+                />
+              </div>
+            </div>
 
-        <p style={theme.linkText}>
-          Déjà un compte ? <Link to="/">Se connecter</Link>
-        </p>
+            <div style={styles.inputGroup}>
+              <label style={styles.label}>Mot de passe</label>
+              <div style={styles.inputWrapper}>
+                <input
+                  type={showPass ? "text" : "password"}
+                  placeholder="••••••••"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  style={styles.input}
+                  required
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowPass(!showPass)}
+                  style={styles.eyeBtn}
+                >
+                  {showPass ? "🙈" : "👁️"}
+                </button>
+              </div>
+            </div>
+
+            <button
+              type="submit"
+              style={{
+                ...styles.submitBtn,
+                ...(isLoading ? styles.submitBtnDisabled : {}),
+              }}
+              disabled={isLoading}
+            >
+              {isLoading ? "Inscription..." : "S'inscrire"}
+            </button>
+          </form>
+
+          <div style={styles.loginLink}>
+            Déjà un compte ? <Link to="/login" style={styles.linkText}>Se connecter</Link>
+          </div>
+        </div>
       </div>
     </div>
   );

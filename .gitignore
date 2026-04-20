@@ -1,1 +1,74 @@
+
+venv/
+env/
+ENV/
+env.bak/
+venv.bak/
+seo_dashboard_backend/venv/
+seo_dashboard_frontend/venv/
+__pycache__/
+*.py[cod]
+*.class
+*.so
+
+.Python
+
 .env
+.env.local
+.env.*.local
+
+*.log
+
+logs/
+
+*.db
+
+.sqlite
+sqlite3
+# Créer le fichier .gitignore
+cat > .gitignore << EOF
+# Environnements virtuels
+venv/
+env/
+ENV/
+env.bak/
+venv.bak/
+seo_dashboard_backend/venv/
+seo_dashboard_frontend/venv/
+
+# Python
+__pycache__/
+*.py[cod]
+*.class
+*.so
+.Python
+
+# Fichiers d'environnement
+.env
+.env.local
+.env.*.local
+
+# Logs
+*.log
+logs/
+
+# Bases de données
+*.db
+*.sqlite
+*.sqlite3
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Node (si frontend React/Vue)
+node_modules/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*

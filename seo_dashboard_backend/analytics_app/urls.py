@@ -12,6 +12,11 @@ from .views import (
     export_seo_csv,
     export_analytics_csv,
     export_full_pdf,
+    analyze_site_seo,
+    auto_fix_recommendation,
+    semantic_analysis,
+    get_top_pages,        # ✅ AJOUTER
+    get_organic_traffic,  # ✅ AJOUTER
 )
 
 urlpatterns = [
@@ -27,4 +32,9 @@ urlpatterns = [
     path("export/seo-csv/<int:website_id>/", export_seo_csv),
     path("export/analytics-csv/<int:website_id>/", export_analytics_csv),
     path("export/full-pdf/<int:website_id>/", export_full_pdf),
+    path("analyze-seo/<int:website_id>/", analyze_site_seo),
+    path("semantic-analysis/<int:website_id>/", semantic_analysis),
+    path("auto-fix/<int:website_id>/", auto_fix_recommendation),
+    path("top-pages/<str:property_id>/", get_top_pages),        # ✅ AJOUTER
+    path("organic-traffic/<str:property_id>/", get_organic_traffic),  # ✅ AJOUTER
 ]

@@ -40,21 +40,21 @@ class SEORecommendation(models.Model):
     """Modèle pour les recommandations SEO intelligentes de l'agent"""
     
     PRIORITY_CHOICES = [
-        ('high', '⚠️ Haute priorité'),
-        ('medium', '📌 Priorité moyenne'),
-        ('low', '✅ Priorité basse'),
+        ('high', ' Haute priorité'),
+        ('medium', ' Priorité moyenne'),
+        ('low', ' Priorité basse'),
     ]
     
     CATEGORY_CHOICES = [
-        ('title', '📝 Optimisation des titres'),
-        ('meta', '📄 Meta descriptions'),
-        ('structure', '🏗️ Structure HTML'),
-        ('content', '📖 Contenu'),
-        ('technical', '⚙️ Technique'),
-        ('traffic', '📊 Trafic'),
-        ('engagement', '💬 Engagement'),
-        ('seo', '🔍 SEO'),
-        ('opportunity', '💡 Opportunité'),
+        ('title', ' Optimisation des titres'),
+        ('meta', ' Meta descriptions'),
+        ('structure', ' Structure HTML'),
+        ('content', ' Contenu'),
+        ('technical', ' Technique'),
+        ('traffic', ' Trafic'),
+        ('engagement', ' Engagement'),
+        ('seo', ' SEO'),
+        ('opportunity', ' Opportunité'),
     ]
     
     website = models.ForeignKey(Website, on_delete=models.CASCADE, related_name='seo_recommendations')

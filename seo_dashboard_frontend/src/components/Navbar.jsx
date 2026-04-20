@@ -1,40 +1,63 @@
-import { Link, useNavigate } from "react-router-dom";
+import { Link, useNavigate, useLocation } from "react-router-dom";
 import { useState, useEffect } from "react";
 import api from "../services/api";
+import { useTheme } from "../context/ThemeContext";
 
 function Navbar() {
   const navigate = useNavigate();
-  const token = localStorage.getItem("access");
+  const location = useLocation();
+  const { darkMode, toggleDarkMode } = useTheme();
+  const [token, setToken] = useState(null);
   const [isSuperAdmin, setIsSuperAdmin] = useState(false);
+  const [loading, setLoading] = useState(true);
 
-  // ✅ Vérifier si l'utilisateur est super admin
+  // ✅ Vérifier le token et le rôle admin
   useEffect(() => {
+    const currentToken = localStorage.getItem("access");
+    setToken(currentToken);
+
     const checkAdminRole = async () => {
-      if (!token) return;
+      setLoading(true);
+      if (!currentToken) {
+        setIsSuperAdmin(false);
+        setLoading(false);
+        return;
+      }
       
       try {
         const res = await api.get("/auth/me/", {
-          headers: { Authorization: `Bearer ${token}` },
+          headers: { Authorization: `Bearer ${currentToken}` },
         });
-        setIsSuperAdmin(res.data.role === "super_admin");
+        setIsSuperAdmin(res.data.is_superuser === true);
       } catch (error) {
         console.error("Erreur vérification rôle admin:", error);
+        // Si le token est invalide, le supprimer
+        if (error.response?.status === 401) {
+          localStorage.removeItem("access");
+          localStorage.removeItem("refresh");
+          setToken(null);
+        }
+        setIsSuperAdmin(false);
+      } finally {
+        setLoading(false);
       }
     };
     
     checkAdminRole();
-  }, [token]);
+  }, [location]);
 
   const handleLogout = () => {
     localStorage.removeItem("access");
     localStorage.removeItem("refresh");
+    setToken(null);
+    setIsSuperAdmin(false);
     navigate("/");
   };
 
   const styles = {
     nav: {
       width: "100%",
-      background: "#ffffff",
+      background: "var(--bg-secondary)",
       boxShadow: "0 4px 12px rgba(0,0,0,0.08)",
       padding: "16px 32px",
       display: "flex",
@@ -51,10 +74,10 @@ function Navbar() {
       fontSize: "28px",
       fontWeight: "bold",
       textDecoration: "none",
-      color: "#111827",
+      color: "var(--text-primary)",
     },
     logoAccent: {
-      color: "#6366f1",
+      color: "var(--accent)",
     },
     links: {
       display: "flex",
@@ -63,12 +86,12 @@ function Navbar() {
     },
     link: {
       textDecoration: "none",
-      color: "#374151",
+      color: "var(--text-primary)",
       fontWeight: "600",
     },
     button: {
-      background: "#111827",
-      color: "#fff",
+      background: "var(--button-bg)",
+      color: "var(--button-text)",
       border: "none",
       padding: "10px 16px",
       borderRadius: "10px",
@@ -76,8 +99,8 @@ function Navbar() {
       fontWeight: "bold",
     },
     secondaryButton: {
-      background: "#e5e7eb",
-      color: "#111827",
+      background: "var(--secondary-bg)",
+      color: "var(--text-primary)",
       border: "none",
       padding: "10px 16px",
       borderRadius: "10px",
@@ -86,13 +109,42 @@ function Navbar() {
     },
     adminLink: {
       textDecoration: "none",
-      color: "#6366f1",
+      color: "var(--accent)",
       fontWeight: "600",
-      background: "#e0e7ff",
+      background: "var(--secondary-bg)",
       padding: "8px 14px",
       borderRadius: "8px",
     },
+    themeToggle: {
+      background: "none",
+      border: "none",
+      fontSize: "24px",
+      cursor: "pointer",
+      padding: "8px",
+      borderRadius: "50%",
+      transition: "background 0.2s",
+      marginRight: "10px",
+    },
   };
+
+  // Pendant le chargement, afficher une navbar minimale
+  if (loading) {
+    return (
+      <nav style={styles.nav}>
+        <Link to="/" style={styles.logo}>
+          SEO<span style={styles.logoAccent}>mind</span>
+        </Link>
+        <div style={styles.links}>
+          <button onClick={toggleDarkMode} style={styles.themeToggle}>
+            {darkMode ? "☀️" : "🌙"}
+          </button>
+          <Link to="/" style={styles.link}>
+            Accueil
+          </Link>
+        </div>
+      </nav>
+    );
+  }
 
   return (
     <nav style={styles.nav}>
@@ -101,13 +153,20 @@ function Navbar() {
       </Link>
 
       <div style={styles.links}>
+        {/* Bouton mode sombre */}
+        <button onClick={toggleDarkMode} style={styles.themeToggle}>
+          {darkMode ? "☀️" : "🌙"}
+        </button>
+
+        {/* ✅ Accueil - TOUJOURS visible */}
         <Link to="/" style={styles.link}>
           Accueil
         </Link>
 
+        {/* ✅ Si NON connecté : afficher Connexion et Inscription */}
         {!token ? (
           <>
-            <Link to="/Login" style={styles.link}>
+            <Link to="/login" style={styles.link}>
               Connexion
             </Link>
             <Link to="/register" style={styles.link}>
@@ -116,17 +175,19 @@ function Navbar() {
           </>
         ) : (
           <>
+            {/* ✅ Si connecté : afficher Dashboard */}
             <Link to="/dashboard" style={styles.link}>
               Dashboard
             </Link>
             
-            {/* ✅ Lien vers l'administration (visible uniquement pour super admin) */}
+            {/* ✅ Lien Admin (uniquement pour super admin) */}
             {isSuperAdmin && (
-              <Link to="/admin" style={styles.adminLink}>
+              <Link to="/admin/users" style={styles.adminLink}>
                 👑 Admin
               </Link>
             )}
             
+            {/* ✅ Déconnexion */}
             <button style={styles.secondaryButton} onClick={handleLogout}>
               Déconnexion
             </button>

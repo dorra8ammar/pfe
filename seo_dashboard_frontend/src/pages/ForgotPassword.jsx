@@ -1,43 +1,202 @@
 import { useState } from "react";
+import { Link } from "react-router-dom";
 import api from "../services/api";
 import { theme } from "../styles/theme";
 
 function ForgotPassword() {
   const [email, setEmail] = useState("");
+  const [isLoading, setIsLoading] = useState(false);
+  const [isSent, setIsSent] = useState(false);
 
   const handleSubmit = async (e) => {
     e.preventDefault();
+    setIsLoading(true);
 
     try {
       const res = await api.post("/auth/forgot-password/", { email });
+      setIsSent(true);
       alert(res.data.message);
     } catch (error) {
       console.error(error);
-      alert(error.response?.data?.error || "Erreur");
+      alert(error.response?.data?.error || "❌ Erreur lors de l'envoi");
+    } finally {
+      setIsLoading(false);
     }
   };
 
+  const styles = {
+    page: {
+      minHeight: "100vh",
+      background: "linear-gradient(135deg, var(--bg-primary) 0%, var(--bg-secondary) 100%)",
+      display: "flex",
+      alignItems: "center",
+      justifyContent: "center",
+      fontFamily: "'Segoe UI', sans-serif",
+      padding: "20px",
+    },
+    card: {
+      width: "100%",
+      maxWidth: "450px",
+      background: "var(--bg-secondary)",
+      borderRadius: "20px",
+      padding: "40px",
+      boxShadow: "var(--card-shadow)",
+      textAlign: "center",
+    },
+    title: {
+      fontSize: "28px",
+      fontWeight: "bold",
+      marginBottom: "12px",
+      color: "var(--text-primary)",
+      display: "flex",
+      alignItems: "center",
+      justifyContent: "center",
+      gap: "10px",
+    },
+    subtitle: {
+      color: "var(--text-secondary)",
+      marginBottom: "28px",
+      fontSize: "14px",
+      lineHeight: "1.5",
+    },
+    inputWrapper: {
+      display: "flex",
+      alignItems: "center",
+      border: "1px solid var(--border)",
+      borderRadius: "12px",
+      padding: "0 16px",
+      marginBottom: "20px",
+      background: "var(--bg-primary)",
+      transition: "all 0.2s",
+    },
+    inputIcon: {
+      color: "var(--text-secondary)",
+      marginRight: "12px",
+      display: "flex",
+      alignItems: "center",
+    },
+    input: {
+      flex: 1,
+      border: "none",
+      outline: "none",
+      padding: "14px 0",
+      fontSize: "15px",
+      background: "transparent",
+      color: "var(--text-primary)",
+    },
+    button: {
+      width: "100%",
+      background: "var(--accent)",
+      color: "#fff",
+      border: "none",
+      padding: "14px",
+      borderRadius: "12px",
+      fontSize: "16px",
+      fontWeight: "600",
+      cursor: "pointer",
+      transition: "all 0.2s",
+      display: "flex",
+      alignItems: "center",
+      justifyContent: "center",
+      gap: "8px",
+    },
+    buttonDisabled: {
+      opacity: 0.7,
+      cursor: "not-allowed",
+    },
+    backLink: {
+      display: "inline-flex",
+      alignItems: "center",
+      gap: "6px",
+      marginTop: "24px",
+      color: "var(--accent)",
+      textDecoration: "none",
+      fontSize: "14px",
+      transition: "color 0.2s",
+    },
+    successBox: {
+      background: "#d1fae5",
+      color: "#065f46",
+      padding: "14px",
+      borderRadius: "12px",
+      marginBottom: "20px",
+      fontSize: "14px",
+      textAlign: "center",
+      display: "flex",
+      alignItems: "center",
+      justifyContent: "center",
+      gap: "8px",
+    },
+  };
+
+  if (isSent) {
+    return (
+      <div style={styles.page}>
+        <div style={styles.card}>
+          <div style={styles.title}>
+            <span>📧</span> Email envoyé
+          </div>
+          <div style={styles.successBox}>
+            ✉️ Un lien de réinitialisation a été envoyé à <strong>{email}</strong>
+          </div>
+          <p style={styles.subtitle}>
+            Vérifiez votre boîte de réception et suivez les instructions pour réinitialiser votre mot de passe.
+          </p>
+          <Link to="/login" style={styles.backLink}>
+            ← Retour à la connexion
+          </Link>
+        </div>
+      </div>
+    );
+  }
+
   return (
-    <div style={theme.centerPage}>
-      <div style={theme.card}>
-        <h2 style={theme.title}>Mot de passe oublié</h2>
-        <p style={theme.subtitle}>
-          Entre ton email pour recevoir un lien de réinitialisation.
+    <div style={styles.page}>
+      <div style={styles.card}>
+        <div style={styles.title}>
+          <span>🔐</span> Mot de passe oublié
+        </div>
+        <p style={styles.subtitle}>
+          Entrez votre adresse email et nous vous enverrons un lien pour réinitialiser votre mot de passe.
         </p>
 
         <form onSubmit={handleSubmit}>
-          <input
-            style={theme.input}
-            type="email"
-            placeholder="Votre email"
-            value={email}
-            onChange={(e) => setEmail(e.target.value)}
-          />
+          <div style={styles.inputWrapper}>
+            <div style={styles.inputIcon}>
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8">
+                <path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z"/>
+                <polyline points="22,6 12,13 2,6"/>
+              </svg>
+            </div>
+            <input
+              style={styles.input}
+              type="email"
+              placeholder="votre@email.com"
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              required
+            />
+          </div>
 
-          <button style={theme.button} type="submit">
-            Envoyer
+          <button 
+            type="submit" 
+            style={{
+              ...styles.button,
+              ...(isLoading ? styles.buttonDisabled : {}),
+            }}
+            disabled={isLoading}
+          >
+            {isLoading ? (
+              <> Envoi en cours...</>
+            ) : (
+              <> Envoyer le lien</>
+            )}
           </button>
         </form>
+
+        <Link to="/login" style={styles.backLink}>
+          ← Retour à la connexion
+        </Link>
       </div>
     </div>
   );

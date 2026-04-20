@@ -15,6 +15,8 @@ class CustomUserAdmin(UserAdmin):
     Interface personnalisée pour gérer les utilisateurs dans l'admin Django
     """
     list_display = ('username', 'email', 'first_name', 'last_name', 'is_active', 'date_joined')
+    list_editable = ('is_active',)  # ← ajouter cette ligne
+
     list_filter = ('is_active', 'date_joined', 'is_staff', 'is_superuser')
     search_fields = ('username', 'email', 'first_name', 'last_name')
     ordering = ('-date_joined',)
@@ -48,7 +50,7 @@ class CustomUserAdmin(UserAdmin):
         try:
             login_link = f"{settings.FRONTEND_URL}"
             
-            subject = "✅ Votre compte SEOmind a été activé"
+            subject = " Votre compte SEOmind a été activé"
             message = f"""
 Bonjour {user.username},
 
@@ -56,7 +58,7 @@ Votre compte sur la plateforme SEOmind a été activé par l'administrateur.
 
 Vous pouvez maintenant vous connecter à votre espace personnel :
 
-🔗 Lien de connexion : {login_link}
+ Lien de connexion : {login_link}
 
 Identifiants :
 - Nom d'utilisateur : {user.username}
