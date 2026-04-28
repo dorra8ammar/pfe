@@ -1,58 +1,64 @@
-import { Link, useNavigate, useLocation } from "react-router-dom";
+import { Link, useLocation } from "react-router-dom";
 import { useState, useEffect } from "react";
 import api from "../services/api";
-import { useTheme } from "../context/ThemeContext";
+import { useTheme } from "../context/useTheme";
 
 function Navbar() {
-  const navigate = useNavigate();
   const location = useLocation();
   const { darkMode, toggleDarkMode } = useTheme();
   const [token, setToken] = useState(null);
   const [isSuperAdmin, setIsSuperAdmin] = useState(false);
   const [loading, setLoading] = useState(true);
 
-  // ✅ Vérifier le token et le rôle admin
+  const handleLogout = () => {
+    localStorage.removeItem("access");
+    localStorage.removeItem("refresh");
+    localStorage.removeItem("user");
+    sessionStorage.clear();
+
+    setToken(null);
+    setIsSuperAdmin(false);
+
+    window.location.replace("/login");
+  };
+
   useEffect(() => {
     const currentToken = localStorage.getItem("access");
+
+    if (!currentToken) {
+      setToken(null);
+      setIsSuperAdmin(false);
+      setLoading(false);
+      return;
+    }
+
     setToken(currentToken);
 
     const checkAdminRole = async () => {
       setLoading(true);
-      if (!currentToken) {
-        setIsSuperAdmin(false);
-        setLoading(false);
-        return;
-      }
-      
       try {
         const res = await api.get("/auth/me/", {
-          headers: { Authorization: `Bearer ${currentToken}` },
+          headers: {
+            Authorization: `Bearer ${localStorage.getItem("access")}`,
+          },
         });
         setIsSuperAdmin(res.data.is_superuser === true);
       } catch (error) {
         console.error("Erreur vérification rôle admin:", error);
-        // Si le token est invalide, le supprimer
+
         if (error.response?.status === 401) {
-          localStorage.removeItem("access");
-          localStorage.removeItem("refresh");
-          setToken(null);
+          handleLogout();
+          return;
         }
+
         setIsSuperAdmin(false);
       } finally {
         setLoading(false);
       }
     };
-    
+
     checkAdminRole();
   }, [location]);
-
-  const handleLogout = () => {
-    localStorage.removeItem("access");
-    localStorage.removeItem("refresh");
-    setToken(null);
-    setIsSuperAdmin(false);
-    navigate("/");
-  };
 
   const styles = {
     nav: {
@@ -89,14 +95,10 @@ function Navbar() {
       color: "var(--text-primary)",
       fontWeight: "600",
     },
-    button: {
-      background: "var(--button-bg)",
-      color: "var(--button-text)",
-      border: "none",
-      padding: "10px 16px",
-      borderRadius: "10px",
-      cursor: "pointer",
-      fontWeight: "bold",
+    activeLink: {
+      textDecoration: "none",
+      color: "var(--accent)",
+      fontWeight: "700",
     },
     secondaryButton: {
       background: "var(--secondary-bg)",
@@ -127,7 +129,9 @@ function Navbar() {
     },
   };
 
-  // Pendant le chargement, afficher une navbar minimale
+  const getLinkStyle = (path) =>
+    location.pathname === path ? styles.activeLink : styles.link;
+
   if (loading) {
     return (
       <nav style={styles.nav}>
@@ -153,41 +157,42 @@ function Navbar() {
       </Link>
 
       <div style={styles.links}>
-        {/* Bouton mode sombre */}
         <button onClick={toggleDarkMode} style={styles.themeToggle}>
           {darkMode ? "☀️" : "🌙"}
         </button>
 
-        {/* ✅ Accueil - TOUJOURS visible */}
-        <Link to="/" style={styles.link}>
+        <Link to="/" style={getLinkStyle("/")}>
           Accueil
         </Link>
 
-        {/* ✅ Si NON connecté : afficher Connexion et Inscription */}
         {!token ? (
           <>
-            <Link to="/login" style={styles.link}>
+            <Link to="/login" style={getLinkStyle("/login")}>
               Connexion
             </Link>
-            <Link to="/register" style={styles.link}>
+            <Link to="/register" style={getLinkStyle("/register")}>
               Inscription
             </Link>
           </>
         ) : (
           <>
-            {/* ✅ Si connecté : afficher Dashboard */}
-            <Link to="/dashboard" style={styles.link}>
+            <Link to="/dashboard" style={getLinkStyle("/dashboard")}>
               Dashboard
             </Link>
-            
-            {/* ✅ Lien Admin (uniquement pour super admin) */}
+
+            <Link
+              to="/ai-recommendations"
+              style={getLinkStyle("/ai-recommendations")}
+            >
+              IA SEO
+            </Link>
+
             {isSuperAdmin && (
               <Link to="/admin/users" style={styles.adminLink}>
-                👑 Admin
+                Admin
               </Link>
             )}
-            
-            {/* ✅ Déconnexion */}
+
             <button style={styles.secondaryButton} onClick={handleLogout}>
               Déconnexion
             </button>

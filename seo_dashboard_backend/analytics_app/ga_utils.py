@@ -1,7 +1,15 @@
 # analytics_app/ga_utils.py
 from google.oauth2.credentials import Credentials
 from googleapiclient.discovery import build
+from google.auth.transport.requests import Request as GoogleRequest
 from datetime import date, timedelta
+from django.conf import settings
+
+
+GOOGLE_ANALYTICS_SCOPE = "https://www.googleapis.com/auth/analytics.readonly"
+GOOGLE_SEARCH_CONSOLE_SCOPE = "https://www.googleapis.com/auth/webmasters.readonly"
+GOOGLE_SCOPES = [GOOGLE_ANALYTICS_SCOPE, GOOGLE_SEARCH_CONSOLE_SCOPE]
+GOOGLE_TOKEN_URI = "https://oauth2.googleapis.com/token"
 
 
 def _get_credentials(user):
@@ -9,7 +17,23 @@ def _get_credentials(user):
     from accounts.models import GoogleAnalyticsToken
     try:
         token_obj = GoogleAnalyticsToken.objects.get(user=user)
-        return Credentials(token=token_obj.access_token)
+        credentials = Credentials(
+            token=token_obj.access_token,
+            refresh_token=token_obj.refresh_token,
+            token_uri=GOOGLE_TOKEN_URI,
+            client_id=settings.GOOGLE_CLIENT_ID,
+            client_secret=settings.GOOGLE_CLIENT_SECRET,
+            scopes=GOOGLE_SCOPES,
+        )
+
+        if credentials.expired and credentials.refresh_token:
+            credentials.refresh(GoogleRequest())
+            token_obj.access_token = credentials.token
+            if credentials.refresh_token:
+                token_obj.refresh_token = credentials.refresh_token
+            token_obj.save()
+
+        return credentials
     except Exception:
         return None
 

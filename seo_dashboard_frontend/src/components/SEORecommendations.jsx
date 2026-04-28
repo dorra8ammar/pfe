@@ -1,412 +1,610 @@
-import { useState, useEffect } from "react";
-import { RefreshCw, Copy, Check, Bot, AlertTriangle, Bookmark, CheckCircle } from "lucide-react";
+import { useEffect, useState } from "react";
 import api from "../services/api";
+import toast from "react-hot-toast";
+
+const priorityConfig = {
+  high: { label: "Priorité haute", color: "#dc2626", bg: "#fee2e2" },
+  medium: { label: "Priorité moyenne", color: "#d97706", bg: "#fef3c7" },
+  low: { label: "Priorité basse", color: "#059669", bg: "#d1fae5" },
+};
+
+const sortByPriority = (items) => {
+  const order = { high: 0, medium: 1, low: 2 };
+  return [...items].sort(
+    (a, b) => (order[a.priority] ?? 99) - (order[b.priority] ?? 99)
+  );
+};
+
+const AI_PAGE_CACHE_KEY = "ai_recommendations_page_cache";
+const CACHE_TTL = 15 * 60 * 1000;
+
+const readAiPageCache = () => {
+  try {
+    return JSON.parse(sessionStorage.getItem(AI_PAGE_CACHE_KEY) || "null");
+  } catch {
+    return null;
+  }
+};
+
+const writeAiPageCache = (websiteId, data) => {
+  const previous = readAiPageCache();
+  const base =
+    previous && String(previous.websiteId) === String(websiteId) ? previous : {};
+
+  sessionStorage.setItem(
+    AI_PAGE_CACHE_KEY,
+    JSON.stringify({
+      ...base,
+      ...data,
+      websiteId,
+      updatedAt: Date.now(),
+    })
+  );
+};
+
+const isRealCode = (text) => {
+  if (!text) return false;
+  const clean = text.trim().toLowerCase();
+
+  if (!clean) return false;
+  if (clean.startsWith("<!--") && clean.endsWith("-->")) return false;
+  if (clean.includes("correction seo proposée")) return false;
+  if (clean.includes("optimisation recommandée")) return false;
+  if (clean.includes("amélioration seo suggérée")) return false;
+  if (clean.includes("aucune correction")) return false;
+
+  return true;
+};
 
 function SEORecommendations({ websiteId, token }) {
-  const [recommendations, setRecommendations] = useState([]);
+  const initialCache = readAiPageCache();
+  const initialRecommendations =
+    initialCache &&
+    String(initialCache.websiteId) === String(websiteId) &&
+    Array.isArray(initialCache.recommendations) &&
+    Date.now() - (initialCache.recommendationsUpdatedAt || 0) < CACHE_TTL
+      ? initialCache.recommendations
+      : [];
+
+  const [recommendations, setRecommendations] = useState(initialRecommendations);
   const [loading, setLoading] = useState(false);
-  const [error, setError] = useState(null);
-  const [hoveredIndex, setHoveredIndex] = useState(null);
-  const [copiedIndex, setCopiedIndex] = useState(null);
+  const [loadingFixId, setLoadingFixId] = useState(null);
+
+  const [showGithubPanel, setShowGithubPanel] = useState(null);
+  const [repos, setRepos] = useState([]);
+  const [branches, setBranches] = useState([]);
+  const [selectedRepo, setSelectedRepo] = useState("");
+  const [selectedBranch, setSelectedBranch] = useState("");
+  const [filePath, setFilePath] = useState("");
+  const [loadingGithub, setLoadingGithub] = useState(false);
+
+  const authHeaders = {
+    Authorization: `Bearer ${token || localStorage.getItem("access")}`,
+  };
+
+  const generateFix = async (recommendation) => {
+    const res = await api.post(
+      `/auto-fix/${websiteId}/`,
+      { recommendation },
+      { headers: authHeaders }
+    );
+
+    const generatedFix = res.data.correction_code || "";
+    const backendNeedsFix = res.data.needs_fix ?? true;
+
+    return {
+      ...recommendation,
+      generated_fix: generatedFix,
+      generated_message: res.data.message || "",
+      needs_fix: backendNeedsFix && isRealCode(generatedFix),
+    };
+  };
 
   const fetchRecommendations = async () => {
     if (!websiteId) return;
+
+    const cached = readAiPageCache();
+    if (
+      cached &&
+      String(cached.websiteId) === String(websiteId) &&
+      Array.isArray(cached.recommendations) &&
+      Date.now() - (cached.recommendationsUpdatedAt || 0) < CACHE_TTL
+    ) {
+      setRecommendations(cached.recommendations);
+      setLoading(false);
+      return;
+    }
+
     setLoading(true);
-    setError(null);
+
     try {
-      const res = await api.get(`/recommendations/${websiteId}/`, {
-        headers: { Authorization: `Bearer ${token}` },
+      const res = await api.get(`/recommendations/${websiteId}/?fast=1`, {
+        headers: authHeaders,
       });
-      if (Array.isArray(res.data)) {
-        setRecommendations(res.data);
+
+      const data = Array.isArray(res.data) ? sortByPriority(res.data) : [];
+      const generateFixesImmediately =
+        new URLSearchParams(window.location.search).get("autoFix") === "1";
+
+      if (!generateFixesImmediately) {
+        const dataWithoutFixes = data.map((rec) => ({
+          ...rec,
+          generated_fix: rec.generated_fix || "",
+          generated_message: rec.generated_message || "",
+          needs_fix: rec.needs_fix ?? null,
+        }));
+
+        setRecommendations(dataWithoutFixes);
+        writeAiPageCache(websiteId, {
+          recommendations: dataWithoutFixes,
+          recommendationsUpdatedAt: Date.now(),
+        });
       } else {
-        setError("Format de données incorrect");
-      }
-    } catch (err) {
-      setError(
-        err.response?.data?.error ||
-        err.response?.data?.message ||
-        err.message ||
-        "Impossible de charger les recommandations"
+
+      const dataWithFixes = await Promise.all(
+        data.map(async (rec) => {
+          try {
+            return await generateFix(rec);
+          } catch (error) {
+            console.error("Erreur génération correction:", error);
+            return {
+              ...rec,
+              generated_fix: "",
+              generated_message:
+                "Cette recommandation nécessite une amélioration manuelle.",
+              needs_fix: false,
+            };
+          }
+        })
       );
+
+      setRecommendations(sortByPriority(dataWithFixes));
+      writeAiPageCache(websiteId, {
+        recommendations: sortByPriority(dataWithFixes),
+        recommendationsUpdatedAt: Date.now(),
+      });
+      }
+    } catch (error) {
+      console.error(error);
+      toast.error("Erreur lors du chargement des recommandations");
+      setRecommendations([]);
     } finally {
       setLoading(false);
     }
   };
 
   useEffect(() => {
-    if (websiteId) fetchRecommendations();
+    fetchRecommendations();
   }, [websiteId]);
 
-  // ─── Code de correction générique selon le type ───────────────────────────
-  const getCorrectionCode = (rec) => {
-    const title = rec.title?.toLowerCase() || "";
-    const message = rec.message?.toLowerCase() || "";
+  const handleRegenerate = async (recommendation, index) => {
+    setLoadingFixId(index);
 
-    if (title.includes("titre") || title.includes("title")) {
-      return '<title>Votre titre optimisé (30-60 caractères)</title>';
-    }
-    if (title.includes("meta")) {
-      return '<meta name="description" content="Votre description optimisée (50-160 caractères)">';
-    }
-    if (title.includes("h1") || title.includes("structure")) {
-      return '<h1>Votre titre principal unique</h1>';
-    }
-    if (title.includes("image") || message.includes("alt")) {
-      return '<img src="image.jpg" alt="Description de l\'image" loading="lazy">';
-    }
-    if (title.includes("contenu")) {
-      return '<!-- Enrichissez votre contenu avec 800+ caractères décrivant vos services -->';
-    }
-    if (title.includes("lien") || title.includes("maillage")) {
-      return '<a href="/votre-page">Texte descriptif du lien</a>';
-    }
-    if (title.includes("canonical")) {
-      return '<link rel="canonical" href="https://votre-site.com/page">';
-    }
-    if (title.includes("viewport")) {
-      return '<meta name="viewport" content="width=device-width, initial-scale=1">';
-    }
-    if (title.includes("schema") || title.includes("données structurées")) {
-      return `<script type="application/ld+json">
-{
-  "@context": "https://schema.org",
-  "@type": "Organization",
-  "name": "Votre Organisation",
-  "url": "https://votre-site.com"
-}
-</script>`;
-    }
-    return null;
-  };
-
-  const copyCode = async (code, index) => {
     try {
-      await navigator.clipboard.writeText(code);
-      setCopiedIndex(index);
-      setTimeout(() => setCopiedIndex(null), 2000);
-    } catch {
-      alert("Impossible de copier le code");
+      const fixed = await generateFix(recommendation);
+      const updated = [...recommendations];
+      updated[index] = fixed;
+      const sorted = sortByPriority(updated);
+
+      setRecommendations(sorted);
+      writeAiPageCache(websiteId, {
+        recommendations: sorted,
+        recommendationsUpdatedAt: Date.now(),
+      });
+      toast.success("Correction IA régénérée");
+    } catch (error) {
+      console.error(error);
+      toast.error("Erreur lors de la régénération");
+    } finally {
+      setLoadingFixId(null);
     }
   };
 
-  // ─── Helpers priorité ─────────────────────────────────────────────────────
-  const getPriorityColor = (p) =>
-    p === "high" ? "#dc2626" : p === "medium" ? "#f59e0b" : "#10b981";
-  const getPriorityBg = (p) =>
-    p === "high" ? "#fee2e2" : p === "medium" ? "#fef3c7" : "#d1fae5";
-  const getPriorityLabel = (p) =>
-    p === "high" ? "Haute priorité" : p === "medium" ? "Priorité moyenne" : "Priorité basse";
-  const PriorityIcon = ({ priority }) => {
-    if (priority === "high") return <AlertTriangle size={12} />;
-    if (priority === "medium") return <Bookmark size={12} />;
-    return <CheckCircle size={12} />;
+  const handleCopy = async (text) => {
+    if (!isRealCode(text)) {
+      toast.error("Aucun vrai code à copier");
+      return;
+    }
+
+    try {
+      await navigator.clipboard.writeText(text);
+      toast.success("Code copié");
+    } catch (error) {
+      console.error(error);
+      toast.error("Impossible de copier");
+    }
   };
+const connectGithub = async () => {
+  try {
+    localStorage.setItem("github_return_path", window.location.pathname);
+    writeAiPageCache(websiteId, {
+      recommendations,
+      recommendationsUpdatedAt: Date.now(),
+    });
 
-  // ─── Carte Score SEO global ───────────────────────────────────────────────
-  const renderScoreCard = (rec, index) => {
-    const lines = rec.message.split("\n").filter(Boolean);
-    const scoreLine = lines[0] || "";
-    const details = lines.slice(1);
-    const scoreMatch = scoreLine.match(/(\d+)\/100/);
-    const scoreValue = scoreMatch ? parseInt(scoreMatch[1]) : 0;
-    const scoreColor =
-      scoreValue < 40 ? "#dc2626" : scoreValue < 70 ? "#f59e0b" : "#10b981";
-
-    return (
-      <div
-        key={index}
-        style={{
-          ...styles.card,
-          borderLeftColor: scoreColor,
-          gridColumn: "1 / -1",
-        }}
-      >
-        <div style={styles.cardHeader}>
-          <span style={styles.category}>{rec.title}</span>
-          <span style={{ ...styles.priorityBadge, background: getPriorityBg(rec.priority), color: getPriorityColor(rec.priority) }}>
-            <PriorityIcon priority={rec.priority} />
-            {getPriorityLabel(rec.priority)}
-          </span>
-        </div>
-
-        {/* Score principal + barre */}
-        <div style={{ display: "flex", alignItems: "center", gap: "20px", marginBottom: "20px", flexWrap: "wrap" }}>
-          <div style={{ fontSize: "52px", fontWeight: "700", color: scoreColor, lineHeight: 1 }}>
-            {scoreValue}
-            <span style={{ fontSize: "20px", color: "var(--text-secondary)", fontWeight: "400" }}>/100</span>
-          </div>
-          <div style={{ flex: 1, minWidth: "180px" }}>
-            <div style={{ background: "var(--bg-secondary)", borderRadius: "6px", height: "10px", overflow: "hidden", marginBottom: "8px" }}>
-              <div style={{ height: "100%", width: `${scoreValue}%`, background: scoreColor, borderRadius: "6px", transition: "width 0.5s ease" }} />
-            </div>
-            <div style={{ fontSize: "13px", color: "var(--text-secondary)" }}>
-              {scoreValue < 40
-                ? "Faible — travail important à fournir"
-                : scoreValue < 70
-                ? "Moyen — plusieurs points à corriger"
-                : "Bon — bien optimisé"}
-            </div>
-          </div>
-        </div>
-
-        {/* Sous-scores */}
-        <div style={{ display: "flex", gap: "12px", flexWrap: "wrap" }}>
-          {details.map((line, i) => {
-            const match = line.match(/(\w[\w\s/()]+):\s*(\d+)\/100\s*\(poids\s*(\d+)%\)/);
-            if (!match) return null;
-            const [, label, val, weight] = match;
-            const v = parseInt(val);
-            const color = v < 40 ? "#dc2626" : v < 70 ? "#f59e0b" : "#10b981";
-            return (
-              <div key={i} style={{ background: "var(--bg-secondary)", borderRadius: "10px", padding: "12px 16px", minWidth: "140px", flex: "1" }}>
-                <div style={{ fontSize: "11px", color: "var(--text-secondary)", marginBottom: "6px", textTransform: "uppercase", letterSpacing: "0.5px" }}>
-                  {label.trim()} · poids {weight}%
-                </div>
-                <div style={{ fontSize: "22px", fontWeight: "700", color }}>{v}/100</div>
-                <div style={{ background: "var(--bg-primary)", borderRadius: "3px", height: "4px", overflow: "hidden", marginTop: "8px" }}>
-                  <div style={{ height: "100%", width: `${v}%`, background: color, borderRadius: "3px" }} />
-                </div>
-              </div>
-            );
-          })}
-        </div>
-      </div>
+    const res = await api.get(
+      `/github/login/?next=${encodeURIComponent(window.location.pathname)}`,
+      { headers: authHeaders }
     );
+
+    window.location.href = res.data.auth_url;
+  } catch (error) {
+    console.error(error);
+    toast.error("Erreur connexion GitHub");
+  }
+};
+  const loadRepos = async () => {
+    try {
+      const res = await api.get("/github/repos/", { headers: authHeaders });
+      setRepos(res.data || []);
+      toast.success("Dépôts chargés");
+    } catch (error) {
+      console.error(error);
+      toast.error("Connecte GitHub d'abord");
+    }
   };
 
-  // ─── STYLES ───────────────────────────────────────────────────────────────
+  const loadBranches = async (fullName) => {
+    setSelectedRepo(fullName);
+    setSelectedBranch("");
+    setBranches([]);
+
+    const repo = repos.find((r) => r.full_name === fullName);
+    if (!repo) return;
+
+    try {
+      const res = await api.get(`/github/branches/${repo.owner}/${repo.name}/`, {
+        headers: authHeaders,
+      });
+
+      setBranches(res.data || []);
+      setSelectedBranch(repo.default_branch);
+    } catch (error) {
+      console.error(error);
+      toast.error("Impossible de charger les branches");
+    }
+  };
+
+  const applyOnGithub = async (recommendation) => {
+    const repo = repos.find((r) => r.full_name === selectedRepo);
+
+    if (!repo || !selectedBranch || !filePath || !recommendation.generated_fix) {
+      toast.error("Choisis dépôt, branche et fichier");
+      return;
+    }
+
+    setLoadingGithub(true);
+
+    try {
+      const res = await api.post(
+        "/github/create-branch-pr/",
+        {
+          owner: repo.owner,
+          repo: repo.name,
+          base_branch: selectedBranch,
+          file_path: filePath,
+          recommendation,
+          generated_fix: recommendation.generated_fix,
+        },
+        { headers: authHeaders }
+      );
+
+      toast.success("Branche créée et Pull Request ouverte");
+
+      if (res.data.pull_request_url) {
+        window.open(res.data.pull_request_url, "_blank");
+      }
+    } catch (error) {
+      console.error(error);
+      toast.error("Erreur création Pull Request");
+    } finally {
+      setLoadingGithub(false);
+    }
+  };
+
   const styles = {
-    container: {
-      background: "var(--bg-secondary)",
-      borderRadius: "16px",
-      padding: "24px",
+    wrapper: {
+      display: "flex",
+      flexDirection: "column",
+      gap: "24px",
       marginTop: "20px",
-      marginBottom: "20px",
-      border: "1px solid var(--border)",
-    },
-    header: {
-      display: "flex",
-      justifyContent: "space-between",
-      alignItems: "center",
-      marginBottom: "20px",
-      flexWrap: "wrap",
-      gap: "10px",
-    },
-    title: {
-      fontSize: "20px",
-      fontWeight: "bold",
-      display: "flex",
-      alignItems: "center",
-      gap: "10px",
-      color: "var(--text-primary)",
-    },
-    refreshBtn: {
-      background: "var(--accent)",
-      color: "#fff",
-      border: "none",
-      padding: "8px 16px",
-      borderRadius: "8px",
-      cursor: "pointer",
-      fontSize: "13px",
-      fontWeight: "500",
-      display: "flex",
-      alignItems: "center",
-      gap: "6px",
-    },
-    grid: {
-      display: "grid",
-      gridTemplateColumns: "repeat(auto-fill, minmax(340px, 1fr))",
-      gap: "16px",
     },
     card: {
-      background: "var(--bg-primary)",
-      borderRadius: "12px",
-      padding: "16px",
-      borderLeft: "4px solid",
-      transition: "transform 0.2s",
+      background: "var(--bg-secondary)",
+      borderRadius: "18px",
+      padding: "24px",
+      borderLeft: "5px solid var(--accent)",
+      boxShadow: "0 4px 18px rgba(0,0,0,0.05)",
     },
-    cardHover: {
-      transform: "translateY(-2px)",
-    },
-    cardHeader: {
+    titleRow: {
       display: "flex",
       justifyContent: "space-between",
       alignItems: "flex-start",
-      marginBottom: "10px",
-      flexWrap: "wrap",
-      gap: "8px",
-    },
-    category: {
-      fontSize: "14px",
-      fontWeight: "600",
-      color: "var(--text-primary)",
-    },
-    priorityBadge: {
-      fontSize: "11px",
-      padding: "3px 8px",
-      borderRadius: "20px",
-      fontWeight: "600",
-      whiteSpace: "nowrap",
-      display: "flex",
-      alignItems: "center",
-      gap: "4px",
-    },
-    message: {
-      fontSize: "13px",
-      color: "var(--text-secondary)",
-      lineHeight: "1.6",
+      gap: "12px",
       marginBottom: "12px",
+      flexWrap: "wrap",
     },
-    codeBlock: {
-      background: "var(--bg-secondary)",
-      borderRadius: "8px",
-      border: "1px solid var(--border)",
-      overflow: "hidden",
-    },
-    codeText: {
-      padding: "10px 12px",
-      fontSize: "11px",
-      fontFamily: "monospace",
+    title: {
+      margin: 0,
       color: "var(--text-primary)",
-      wordBreak: "break-all",
-      whiteSpace: "pre-wrap",
-      maxHeight: "80px",
-      overflow: "hidden",
+      fontSize: "22px",
+      fontWeight: "800",
     },
-    copyBtn: {
-      width: "100%",
-      padding: "7px",
-      background: "#6366f1",
-      color: "#fff",
-      border: "none",
-      cursor: "pointer",
-      fontSize: "12px",
-      fontWeight: "500",
-      display: "flex",
-      alignItems: "center",
-      justifyContent: "center",
-      gap: "6px",
-    },
-    copyBtnDone: {
-      width: "100%",
-      padding: "7px",
-      background: "#10b981",
-      color: "#fff",
-      border: "none",
-      fontSize: "12px",
-      fontWeight: "500",
-      display: "flex",
-      alignItems: "center",
-      justifyContent: "center",
-      gap: "6px",
-    },
-    emptyText: {
-      textAlign: "center",
-      padding: "40px",
+    description: {
+      margin: "0 0 18px",
       color: "var(--text-secondary)",
-      fontSize: "14px",
+      fontSize: "16px",
+      lineHeight: "1.6",
     },
-    errorBox: {
-      background: "#fee2e2",
-      color: "#dc2626",
-      padding: "12px",
-      borderRadius: "8px",
-      marginBottom: "16px",
+    badge: {
+      padding: "8px 16px",
+      borderRadius: "999px",
       fontSize: "14px",
+      fontWeight: "800",
+      whiteSpace: "nowrap",
+    },
+    fixBox: {
+      border: "1px solid var(--border)",
+      borderRadius: "12px",
+      overflow: "hidden",
+      marginTop: "12px",
+      background: "#fff",
+    },
+    fixHeader: {
+      padding: "12px 16px",
+      background: "#f8fafc",
+      color: "#64748b",
+      fontSize: "15px",
+      borderBottom: "1px solid #e5e7eb",
+    },
+    code: {
+      margin: 0,
+      padding: "16px",
+      background: "#fff",
+      color: "#111827",
+      fontFamily: "monospace",
+      fontSize: "14px",
+      whiteSpace: "pre-wrap",
+      wordBreak: "break-word",
+      overflowX: "auto",
+    },
+    actionRow: {
+      display: "grid",
+      gridTemplateColumns: "repeat(3, 1fr)",
+    },
+    btn: {
+      border: "none",
+      padding: "14px 16px",
+      cursor: "pointer",
+      color: "#fff",
+      fontWeight: "800",
+      fontSize: "15px",
+      background: "linear-gradient(90deg, #6366f1, #8b5cf6)",
+    },
+    githubBox: {
+      marginTop: "16px",
+      padding: "16px",
+      borderRadius: "14px",
+      border: "1px solid var(--border)",
+      background: "var(--bg-primary)",
+    },
+    input: {
+      width: "100%",
+      padding: "12px",
+      borderRadius: "10px",
+      border: "1px solid var(--border)",
+      marginBottom: "10px",
+      boxSizing: "border-box",
+    },
+    noFixBox: {
+      marginTop: "12px",
+      padding: "14px 16px",
+      borderRadius: "12px",
+      background: "#ecfdf5",
+      color: "#065f46",
+      border: "1px solid #a7f3d0",
+      fontSize: "15px",
+      fontWeight: "700",
+      lineHeight: "1.6",
+    },
+    emptyState: {
+      background: "var(--bg-secondary)",
+      borderRadius: "16px",
+      padding: "24px",
+      color: "var(--text-secondary)",
     },
   };
 
-  // ─── LOADING ──────────────────────────────────────────────────────────────
+  if (!websiteId) return null;
+
   if (loading) {
     return (
-      <div style={styles.container}>
-        <p style={styles.emptyText}>Agent SEO en analyse de votre site...</p>
+      <div style={styles.emptyState}>
+        Génération des recommandations IA en cours...
       </div>
     );
   }
 
-  // ─── RENDER ───────────────────────────────────────────────────────────────
-  return (
-    <div style={styles.container}>
-
-      {/* En-tête */}
-      <div style={styles.header}>
-        <div style={styles.title}>
-          <Bot size={22} color="var(--accent)" />
-          Agent SEO - Recommandations intelligentes
-        </div>
-        <button style={styles.refreshBtn} onClick={fetchRecommendations}>
-          <RefreshCw size={14} />
-          Actualiser
-        </button>
+  if (!recommendations.length) {
+    return (
+      <div style={styles.emptyState}>
+        Aucune recommandation disponible pour ce site.
       </div>
+    );
+  }
 
-      {/* Erreur */}
-      {error && <div style={styles.errorBox}>{error}</div>}
+  return (
+    <div style={styles.wrapper}>
+      {recommendations.map((rec, index) => {
+        const priority = priorityConfig[rec.priority] || priorityConfig.medium;
+        const generatedFix = rec.generated_fix || "";
+        const showCodeBlock = rec.needs_fix === true && isRealCode(generatedFix);
+        const hasFixResult =
+          (rec.needs_fix !== null && rec.needs_fix !== undefined) ||
+          Boolean(rec.generated_message) ||
+          Boolean(generatedFix);
+        const isGeneratingFix = loadingFixId === index;
 
-      {/* Vide */}
-      {!error && recommendations.length === 0 && (
-        <div style={styles.emptyText}>
-          Aucune recommandation pour le moment. Votre site est bien optimisé.
-        </div>
-      )}
+        return (
+          <div
+            key={`${rec.title}-${index}`}
+            style={{ ...styles.card, borderLeftColor: priority.color }}
+          >
+            <div style={styles.titleRow}>
+              <h3 style={styles.title}>{rec.title}</h3>
 
-      {/* Grille de recommandations */}
-      {recommendations.length > 0 && (
-        <div style={styles.grid}>
-          {recommendations.map((rec, index) => {
-
-            // Carte spéciale pour le score global
-            if (rec.category === "global") {
-              return renderScoreCard(rec, index);
-            }
-
-            const correctionCode = getCorrectionCode(rec);
-
-            return (
-              <div
-                key={index}
+              <span
                 style={{
-                  ...styles.card,
-                  borderLeftColor: getPriorityColor(rec.priority),
-                  ...(hoveredIndex === index ? styles.cardHover : {}),
+                  ...styles.badge,
+                  color: priority.color,
+                  background: priority.bg,
                 }}
-                onMouseEnter={() => setHoveredIndex(index)}
-                onMouseLeave={() => setHoveredIndex(null)}
               >
-                {/* En-tête de carte */}
-                <div style={styles.cardHeader}>
-                  <span style={styles.category}>{rec.title}</span>
-                  <span style={{ ...styles.priorityBadge, background: getPriorityBg(rec.priority), color: getPriorityColor(rec.priority) }}>
-                    <PriorityIcon priority={rec.priority} />
-                    {getPriorityLabel(rec.priority)}
-                  </span>
+                {priority.label}
+              </span>
+            </div>
+
+            <p style={styles.description}>
+              {rec.message || rec.description}
+            </p>
+
+            {!showCodeBlock && !hasFixResult && (
+              <button
+                style={styles.btn}
+                onClick={() => handleRegenerate(rec, index)}
+                disabled={isGeneratingFix}
+              >
+                {isGeneratingFix
+                  ? "Génération de la correction..."
+                  : "Générer correction IA"}
+              </button>
+            )}
+
+            {!showCodeBlock && hasFixResult && (
+              <div style={styles.noFixBox}>
+                {rec.generated_message ||
+                  "Cette recommandation nécessite une amélioration manuelle, pas un code direct à copier."}
+              </div>
+            )}
+
+            {showCodeBlock && (
+              <>
+                <div style={styles.fixBox}>
+                  <div style={styles.fixHeader}>
+                    Correction IA générée automatiquement
+                  </div>
+
+                  <pre style={styles.code}>{generatedFix}</pre>
+
+                  <div style={styles.actionRow}>
+                    <button
+                      style={styles.btn}
+                      onClick={() => handleRegenerate(rec, index)}
+                      disabled={loadingFixId === index}
+                    >
+                      {loadingFixId === index
+                        ? "Régénération..."
+                        : "Régénérer IA"}
+                    </button>
+
+                    <button
+                      style={{
+                        ...styles.btn,
+                        borderLeft: "1px solid rgba(255,255,255,0.2)",
+                      }}
+                      onClick={() => handleCopy(generatedFix)}
+                    >
+                      Copier
+                    </button>
+
+                    <button
+                      style={{
+                        ...styles.btn,
+                        borderLeft: "1px solid rgba(255,255,255,0.2)",
+                        background: "linear-gradient(90deg, #111827, #374151)",
+                      }}
+                      onClick={() =>
+                        setShowGithubPanel(
+                          showGithubPanel === index ? null : index
+                        )
+                      }
+                    >
+                      GitHub
+                    </button>
+                  </div>
                 </div>
 
-                {/* Message */}
-                <div style={styles.message}>{rec.message}</div>
+                {showGithubPanel === index && (
+                  <div style={styles.githubBox}>
+                    <h4 style={{ marginTop: 0, color: "var(--text-primary)" }}>
+                      Appliquer sur GitHub
+                    </h4>
 
-                {/* Bloc de code — uniquement si pertinent */}
-                {correctionCode && (
-                  <div style={styles.codeBlock}>
-                    <div style={styles.codeText}>{correctionCode}</div>
+                    <button style={styles.btn} onClick={connectGithub}>
+                      Connecter GitHub
+                    </button>
+
                     <button
-                      style={copiedIndex === index ? styles.copyBtnDone : styles.copyBtn}
-                      onClick={() => copyCode(correctionCode, index)}
+                      style={{ ...styles.btn, marginLeft: "8px" }}
+                      onClick={loadRepos}
                     >
-                      {copiedIndex === index
-                        ? <><Check size={12} /> Copié</>
-                        : <><Copy size={12} /> Copier le code</>
-                      }
+                      Charger dépôts
+                    </button>
+
+                    <select
+                      style={styles.input}
+                      value={selectedRepo}
+                      onChange={(e) => loadBranches(e.target.value)}
+                    >
+                      <option value="">Choisir un dépôt</option>
+                      {repos.map((repo) => (
+                        <option key={repo.id} value={repo.full_name}>
+                          {repo.full_name}
+                        </option>
+                      ))}
+                    </select>
+
+                    <select
+                      style={styles.input}
+                      value={selectedBranch}
+                      onChange={(e) => setSelectedBranch(e.target.value)}
+                    >
+                      <option value="">Choisir une branche</option>
+                      {branches.map((branch) => (
+                        <option key={branch.name} value={branch.name}>
+                          {branch.name}
+                        </option>
+                      ))}
+                    </select>
+
+                    <input
+                      style={styles.input}
+                      value={filePath}
+                      onChange={(e) => setFilePath(e.target.value)}
+                      placeholder="Chemin du fichier : index.html ou src/pages/Home.jsx"
+                    />
+
+                    <button
+                      style={{
+                        ...styles.btn,
+                        width: "100%",
+                        background:
+                          "linear-gradient(90deg, #059669, #10b981)",
+                      }}
+                      onClick={() => applyOnGithub(rec)}
+                      disabled={loadingGithub}
+                    >
+                      {loadingGithub
+                        ? "Création PR..."
+                        : "Créer branche + Pull Request"}
                     </button>
                   </div>
                 )}
-              </div>
-            );
-          })}
-        </div>
-      )}
+              </>
+            )}
+          </div>
+        );
+      })}
     </div>
   );
 }

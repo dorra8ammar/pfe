@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import api from "../services/api";
-import { theme } from "../styles/theme";
+import toast from "react-hot-toast";
 
 function ForgotPassword() {
   const [email, setEmail] = useState("");
@@ -14,11 +14,21 @@ function ForgotPassword() {
 
     try {
       const res = await api.post("/auth/forgot-password/", { email });
+
       setIsSent(true);
-      alert(res.data.message);
+
+      toast.success(res.data.message || "Email de réinitialisation envoyé.", {
+        duration: 3500,
+      });
     } catch (error) {
       console.error(error);
-      alert(error.response?.data?.error || "❌ Erreur lors de l'envoi");
+
+      toast.error(
+        error.response?.data?.error || "Erreur lors de l'envoi du mail.",
+        {
+          duration: 3500,
+        }
+      );
     } finally {
       setIsLoading(false);
     }
@@ -27,7 +37,8 @@ function ForgotPassword() {
   const styles = {
     page: {
       minHeight: "100vh",
-      background: "linear-gradient(135deg, var(--bg-primary) 0%, var(--bg-secondary) 100%)",
+      background:
+        "linear-gradient(135deg, var(--bg-primary) 0%, var(--bg-secondary) 100%)",
       display: "flex",
       alignItems: "center",
       justifyContent: "center",
@@ -126,6 +137,11 @@ function ForgotPassword() {
       alignItems: "center",
       justifyContent: "center",
       gap: "8px",
+      lineHeight: "1.5",
+    },
+    emailText: {
+      fontWeight: "700",
+      wordBreak: "break-word",
     },
   };
 
@@ -136,12 +152,17 @@ function ForgotPassword() {
           <div style={styles.title}>
             <span>📧</span> Email envoyé
           </div>
+
           <div style={styles.successBox}>
-            ✉️ Un lien de réinitialisation a été envoyé à <strong>{email}</strong>
+            ✉️ Un lien de réinitialisation a été envoyé à{" "}
+            <span style={styles.emailText}>{email}</span>
           </div>
+
           <p style={styles.subtitle}>
-            Vérifiez votre boîte de réception et suivez les instructions pour réinitialiser votre mot de passe.
+            Vérifiez votre boîte de réception, puis cliquez sur le lien reçu
+            pour changer votre mot de passe.
           </p>
+
           <Link to="/login" style={styles.backLink}>
             ← Retour à la connexion
           </Link>
@@ -156,41 +177,49 @@ function ForgotPassword() {
         <div style={styles.title}>
           <span>🔐</span> Mot de passe oublié
         </div>
+
         <p style={styles.subtitle}>
-          Entrez votre adresse email et nous vous enverrons un lien pour réinitialiser votre mot de passe.
+          Entrez votre adresse email et nous vous enverrons un lien pour
+          réinitialiser votre mot de passe.
         </p>
 
-        <form onSubmit={handleSubmit}>
+        <form onSubmit={handleSubmit} autoComplete="off">
           <div style={styles.inputWrapper}>
             <div style={styles.inputIcon}>
-              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8">
-                <path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z"/>
-                <polyline points="22,6 12,13 2,6"/>
+              <svg
+                width="18"
+                height="18"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.8"
+              >
+                <path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z" />
+                <polyline points="22,6 12,13 2,6" />
               </svg>
             </div>
+
             <input
               style={styles.input}
               type="email"
-              placeholder="votre@email.com"
+              name="email"
+              placeholder="Entrez votre adresse email"
               value={email}
               onChange={(e) => setEmail(e.target.value)}
+              autoComplete="email"
               required
             />
           </div>
 
-          <button 
-            type="submit" 
+          <button
+            type="submit"
             style={{
               ...styles.button,
               ...(isLoading ? styles.buttonDisabled : {}),
             }}
             disabled={isLoading}
           >
-            {isLoading ? (
-              <> Envoi en cours...</>
-            ) : (
-              <> Envoyer le lien</>
-            )}
+            {isLoading ? "Envoi en cours..." : "Envoyer le lien"}
           </button>
         </form>
 

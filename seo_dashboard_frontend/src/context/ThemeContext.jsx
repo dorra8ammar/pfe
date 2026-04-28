@@ -1,6 +1,5 @@
-import { createContext, useState, useContext, useEffect } from 'react';
-
-const ThemeContext = createContext();
+import { useState, useEffect } from 'react';
+import ThemeContext from "./themeContext";
 
 export function ThemeProvider({ children }) {
   // Vérifier si l'utilisateur a déjà une préférence stockée
@@ -36,6 +35,3 @@ export function ThemeProvider({ children }) {
   );
 }
 
-export function useTheme() {
-  return useContext(ThemeContext);
-}

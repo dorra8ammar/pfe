@@ -32,6 +32,7 @@ function Login() {
 
   const handleGoogleResponse = async (response) => {
     setIsLoading(true);
+
     try {
       const res = await api.post("/auth/google/", {
         credential: response.credential,
@@ -40,14 +41,18 @@ function Login() {
       localStorage.setItem("access", res.data.access);
       localStorage.setItem("refresh", res.data.refresh);
 
+      setEmail("");
+      setPassword("");
       navigate("/dashboard");
     } catch (error) {
       console.error(error);
-      const errorMsg = error.response?.data?.error || "Erreur Google login";
+      const errorMsg =
+        error.response?.data?.error || "Erreur lors de la connexion Google.";
       setErrorMessage(errorMsg);
       setTimeout(() => setErrorMessage(""), 3000);
+    } finally {
+      setIsLoading(false);
     }
-    setIsLoading(false);
   };
 
   const handleSubmit = async (e) => {
@@ -59,32 +64,42 @@ function Login() {
     try {
       const response = await api.post("/auth/login/", {
         username: email,
-        password: password,
+        password,
       });
 
       localStorage.setItem("access", response.data.access);
       localStorage.setItem("refresh", response.data.refresh);
 
+      setEmail("");
+      setPassword("");
       navigate("/dashboard");
     } catch (error) {
-      const errorMsg = error.response?.data?.detail || error.response?.data?.error || "Erreur de connexion";
-      
+      const errorMsg =
+        error.response?.data?.detail ||
+        error.response?.data?.error ||
+        "Erreur de connexion.";
+
       if (errorMsg.includes("attente d'activation")) {
-        setErrorMessage("⏳ Votre compte est en attente d'activation par l'administrateur.");
+        setErrorMessage(
+          "⏳ Votre compte est en attente d'activation par l'administrateur."
+        );
         setShowActivationInfo(true);
       } else {
-        setErrorMessage("❌ Email ou mot de passe incorrect");
+        setErrorMessage("❌ Email ou mot de passe incorrect.");
         setShowActivationInfo(false);
       }
+
       setTimeout(() => setErrorMessage(""), 3000);
+    } finally {
+      setIsLoading(false);
     }
-    setIsLoading(false);
   };
 
   const styles = {
     page: {
       minHeight: "100vh",
-      background: "linear-gradient(135deg, var(--bg-primary) 0%, var(--bg-secondary) 100%)",
+      background:
+        "linear-gradient(135deg, var(--bg-primary) 0%, var(--bg-secondary) 100%)",
       display: "flex",
       alignItems: "center",
       justifyContent: "center",
@@ -210,23 +225,6 @@ function Login() {
       opacity: 0.7,
       cursor: "not-allowed",
     },
-    googleBtn: {
-      width: "100%",
-      display: "flex",
-      alignItems: "center",
-      justifyContent: "center",
-      gap: "10px",
-      padding: "10px",
-      border: "1px solid var(--border)",
-      borderRadius: "10px",
-      background: "var(--bg-primary)",
-      fontSize: "14px",
-      fontWeight: "500",
-      cursor: "pointer",
-      marginTop: "20px",
-      color: "var(--text-primary)",
-      transition: "all 0.2s",
-    },
     divider: {
       display: "flex",
       alignItems: "center",
@@ -274,15 +272,17 @@ function Login() {
   return (
     <div style={styles.page}>
       <div style={styles.container}>
-        {/* Left Panel */}
         <div style={styles.leftPanel}>
           <h1 style={styles.leftTitle}>
-            Bienvenue sur<br />
+            Bienvenue sur
+            <br />
             SEO<span style={{ color: "#c4b5fd" }}>mind</span>
           </h1>
           <p style={styles.leftText}>
-            Connectez-vous pour accéder à votre dashboard et analyser vos données SEO.
+            Connectez-vous pour accéder à votre dashboard et analyser vos
+            données SEO.
           </p>
+
           <div style={styles.leftStats}>
             <div style={styles.statBox}>
               <div style={styles.statNum}>10M+</div>
@@ -299,53 +299,66 @@ function Login() {
           </div>
         </div>
 
-        {/* Right Panel - Form */}
         <div style={styles.rightPanel}>
           <h2 style={styles.title}>Connexion</h2>
           <p style={styles.subtitle}>Accède à ton dashboard SEOmind</p>
 
           {showActivationInfo && (
             <div style={styles.activationBox}>
-              📧 Votre compte est en attente d'activation. Vous recevrez un email.
+              📧 Votre compte est en attente d'activation. Vous recevrez un
+              email.
             </div>
           )}
 
           {errorMessage && !showActivationInfo && (
-            <div style={styles.errorBox}>
-              {errorMessage}
-            </div>
+            <div style={styles.errorBox}>{errorMessage}</div>
           )}
 
-          <form onSubmit={handleSubmit}>
+          <form onSubmit={handleSubmit} autoComplete="off">
             <div style={styles.inputGroup}>
-              <label style={styles.label}>Email</label>
+              <label style={styles.label} htmlFor="login-email">
+                Email
+              </label>
               <div style={styles.inputWrapper}>
                 <input
+                  id="login-email"
+                  name="email"
                   type="email"
-                  placeholder="exemple@email.com"
+                  placeholder="Entrez votre email"
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   style={styles.input}
+                  autoComplete="email"
                   required
                 />
               </div>
             </div>
 
             <div style={styles.inputGroup}>
-              <label style={styles.label}>Mot de passe</label>
+              <label style={styles.label} htmlFor="login-password">
+                Mot de passe
+              </label>
               <div style={styles.inputWrapper}>
                 <input
+                  id="login-password"
+                  name="password"
                   type={showPass ? "text" : "password"}
-                  placeholder="••••••••"
+                  placeholder="Entrez votre mot de passe"
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   style={styles.input}
+                  autoComplete="current-password"
                   required
                 />
                 <button
                   type="button"
                   onClick={() => setShowPass(!showPass)}
                   style={styles.eyeBtn}
+                  aria-label={
+                    showPass
+                      ? "Masquer le mot de passe"
+                      : "Afficher le mot de passe"
+                  }
                 >
                   {showPass ? "🙈" : "👁️"}
                 </button>
@@ -370,14 +383,22 @@ function Login() {
             <div style={styles.dividerLine} />
           </div>
 
-          <div ref={googleBtnRef} style={{ display: "flex", justifyContent: "center" }} />
+          <div
+            ref={googleBtnRef}
+            style={{ display: "flex", justifyContent: "center" }}
+          />
 
           <div style={styles.forgotLink}>
-            <Link to="/forgot-password" style={styles.linkText}>Mot de passe oublié ?</Link>
+            <Link to="/forgot-password" style={styles.linkText}>
+              Mot de passe oublié ?
+            </Link>
           </div>
 
           <div style={styles.forgotLink}>
-            Pas de compte ? <Link to="/register" style={styles.linkText}>S'inscrire</Link>
+            Pas de compte ?{" "}
+            <Link to="/register" style={styles.linkText}>
+              S'inscrire
+            </Link>
           </div>
         </div>
       </div>

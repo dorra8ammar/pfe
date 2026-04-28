@@ -76,11 +76,12 @@ class SmartSEOAgent:
     La page principale est téléchargée une seule fois (cache interne).
     """
 
-    def __init__(self, site_url, ga_data=None, gsc_data=None, top_pages_data=None):
+    def __init__(self, site_url, ga_data=None, gsc_data=None, top_pages_data=None, fast_mode=False):
         self.site_url = site_url
         self.ga_data = ga_data or []
         self.gsc_data = gsc_data or []
         self.top_pages_data = top_pages_data or []
+        self.fast_mode = fast_mode
         self.scores = {}
         self.recommendations = []
         self.benchmark = None
@@ -134,7 +135,7 @@ class SmartSEOAgent:
             )
         }
         try:
-            response = requests.get(self.site_url, timeout=15, headers=headers)
+            response = requests.get(self.site_url, timeout=8, headers=headers)
             response.raise_for_status()
             soup = BeautifulSoup(response.text, 'html.parser')
             self._cached_response = response
@@ -180,6 +181,9 @@ class SmartSEOAgent:
 
     async def get_pagespeed_metrics(self):
         """Récupère les métriques PageSpeed Insights via l'API Google."""
+        if self.fast_mode:
+            return None
+
         try:
             url = f"https://www.googleapis.com/pagespeedonline/v5/runPagespeed?url={self.site_url}"
             async with aiohttp.ClientSession() as session:
@@ -901,7 +905,7 @@ class SmartSEOAgent:
 
         # 1. Contenu (utilise le cache)
         content_analysis = self.analyze_content_vector()
-        semantic_analysis = self.analyze_semantic_content()
+        semantic_analysis = [] if self.fast_mode else self.analyze_semantic_content()
 
         # 2. Performances GA
         performance_analysis = self.analyze_performance_stats()
@@ -910,7 +914,7 @@ class SmartSEOAgent:
         seo_analysis = self.analyze_seo_correlations()
 
         # 4. Top pages
-        top_pages_analysis = self.analyze_top_pages()
+        top_pages_analysis = [] if self.fast_mode else self.analyze_top_pages()
 
         # 5. Stocker les métriques dans l'instance
         self.avg_ctr = seo_analysis.get('avg_ctr', 0)
@@ -970,7 +974,7 @@ class SmartSEOAgent:
 # FONCTION PUBLIQUE
 # =============================================================================
 
-def get_smart_seo_recommendations(site_url, ga_data=None, gsc_data=None, top_pages_data=None):
+def get_smart_seo_recommendations(site_url, ga_data=None, gsc_data=None, top_pages_data=None, fast_mode=False):
     """Point d'entrée principal pour obtenir les recommandations SEO intelligentes."""
-    agent = SmartSEOAgent(site_url, ga_data, gsc_data, top_pages_data)
+    agent = SmartSEOAgent(site_url, ga_data, gsc_data, top_pages_data, fast_mode=fast_mode)
     return agent.analyze()

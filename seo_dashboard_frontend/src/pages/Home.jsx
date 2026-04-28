@@ -187,10 +187,12 @@ function HeroAnimation() {
       <canvas ref={canvasRef} style={{ position:"absolute", inset:0, width:"100%", height:"100%", display:"block" }} />
       <div style={{ position:"absolute", inset:0, display:"flex", flexDirection:"column", alignItems:"center", justifyContent:"center", pointerEvents:"none", zIndex:2, gap:10 }}>
         <span style={{ fontSize:13, fontWeight:500, color:"#a78bfa", letterSpacing:"0.18em", textTransform:"uppercase" }}>SeoMind</span>
-        <h1 style={{ fontSize:42, fontWeight:500, color:"#e2e8f0", textAlign:"center", lineHeight:1.15, margin:0 }}>
-          Dominez votre <span style={{ color:"var(--accent)" }}>référencement</span>
+        <h1 style={{ fontSize:42, fontWeight:500, color:"#e2e8f0", textAlign:"center", lineHeight:1.15, margin:0, maxWidth:900 }}>
+          Outil SEO intelligent avec IA pour analyser et optimiser votre site web
         </h1>
-        <p style={{ fontSize:14, color:"#94a3b8", letterSpacing:"0.04em", margin:0 }}>Analyse · Optimisation · Croissance</p>
+        <p style={{ fontSize:14, color:"#94a3b8", letterSpacing:"0.04em", margin:0, maxWidth:680, textAlign:"center", lineHeight:1.6 }}>
+          Analyse automatique du trafic, des mots-clés et génération de recommandations SEO avec intelligence artificielle.
+        </p>
         <div style={{ display:"flex", gap:12, marginTop:16, pointerEvents:"all" }}>
           <Link to="/register" style={{ padding:"12px 24px", borderRadius:8, fontSize:14, fontWeight:500, backgroundColor:"var(--accent)", color:"#fff", border:"none", cursor:"pointer", textDecoration:"none" }}>
             Commencer gratuitement

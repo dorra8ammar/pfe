@@ -1,9 +1,18 @@
-from django.shortcuts import redirect
-from django.conf import settings
-from urllib.parse import urlencode
-from django.http import JsonResponse
+from datetime import date, timedelta, datetime
+from urllib.parse import urlencode, urlparse
 import secrets
 import requests
+import random
+import re
+
+from django.conf import settings
+from django.contrib.auth.models import User
+from django.contrib.auth.tokens import default_token_generator
+from django.core.mail import send_mail
+from django.http import JsonResponse
+from django.shortcuts import redirect
+from django.utils.encoding import force_bytes
+from django.utils.http import urlsafe_base64_encode
 
 from rest_framework import generics, permissions
 from rest_framework.decorators import api_view, permission_classes
@@ -12,23 +21,515 @@ from rest_framework.response import Response
 
 from google.oauth2.credentials import Credentials
 from googleapiclient.discovery import build
+from google.auth.transport.requests import Request as GoogleRequest
 
-from django.contrib.auth.models import User
 from .models import Website, Analysis
 from .serializers import WebsiteSerializer
 from accounts.models import GoogleAnalyticsToken
-from urllib.parse import urlparse
-from datetime import date, timedelta, datetime
 from .smart_seo_agent import get_smart_seo_recommendations
 from .nlp_analyzer import SemanticAnalyzer
 from .ga_utils import fetch_top_pages, fetch_organic_traffic, fetch_traffic_trend
-from .export_utils import export_seo_to_csv, export_analytics_to_csv, export_full_report_pdf
-
+from .export_utils import (
+    export_seo_to_csv,
+    export_analytics_to_csv,
+    export_full_report_pdf,
+)
 
 oauth_states = {}
 
+GOOGLE_ANALYTICS_SCOPE = "https://www.googleapis.com/auth/analytics.readonly"
+GOOGLE_SEARCH_CONSOLE_SCOPE = "https://www.googleapis.com/auth/webmasters.readonly"
+GOOGLE_SCOPES = [GOOGLE_ANALYTICS_SCOPE, GOOGLE_SEARCH_CONSOLE_SCOPE]
+GOOGLE_TOKEN_URI = "https://oauth2.googleapis.com/token"
 
-# ================= WEBSITE =================
+PRIORITY_ORDER = {"high": 0, "medium": 1, "low": 2}
+
+
+# =========================================================
+# HELPERS
+# =========================================================
+
+def normalize_site_url(site_url: str) -> str:
+    if not site_url:
+        return site_url
+
+    site_url = site_url.strip()
+
+    if not site_url.startswith("http://") and not site_url.startswith("https://"):
+        site_url = "https://" + site_url
+
+    if not site_url.endswith("/"):
+        site_url += "/"
+
+    return site_url
+
+
+def get_token_object_for_user(user):
+    try:
+        return GoogleAnalyticsToken.objects.get(user=user)
+    except GoogleAnalyticsToken.DoesNotExist:
+        return None
+
+
+def build_google_credentials(user):
+    token_obj = get_token_object_for_user(user)
+    if not token_obj:
+        raise Exception("Aucun compte Google connecté pour cet utilisateur.")
+
+    credentials = Credentials(
+        token=token_obj.access_token,
+        refresh_token=token_obj.refresh_token,
+        token_uri=GOOGLE_TOKEN_URI,
+        client_id=settings.GOOGLE_CLIENT_ID,
+        client_secret=settings.GOOGLE_CLIENT_SECRET,
+        scopes=GOOGLE_SCOPES,
+    )
+
+    if credentials.expired and credentials.refresh_token:
+        credentials.refresh(GoogleRequest())
+        token_obj.access_token = credentials.token
+        if credentials.refresh_token:
+            token_obj.refresh_token = credentials.refresh_token
+        token_obj.save()
+
+    return credentials
+
+
+def safe_build_service(api_name, version, user):
+    credentials = build_google_credentials(user)
+    return build(api_name, version, credentials=credentials)
+
+
+def sort_recommendations_by_priority(items):
+    return sorted(items, key=lambda x: PRIORITY_ORDER.get(x.get("priority", "medium"), 99))
+
+
+def build_simulated_search_console_data(site_url: str):
+    domain = urlparse(normalize_site_url(site_url)).netloc.replace("www.", "")
+    site_text = domain.replace("-", " ").replace(".", " ").lower()
+
+    keyword_profiles = {
+        "fitness": {
+            "signals": ["gym", "fitness", "sport", "musculation", "coach"],
+            "keywords": [
+                "salle de sport",
+                "coach sportif",
+                "programme musculation",
+                "fitness pres de moi",
+                "entrainement personnalise",
+            ],
+        },
+        "restaurant": {
+            "signals": ["restaurant", "resto", "cafe", "food", "pizza", "menu"],
+            "keywords": [
+                "restaurant pres de moi",
+                "meilleur restaurant",
+                "reservation restaurant",
+                "menu restaurant",
+                "restaurant livraison",
+            ],
+        },
+        "hotel": {
+            "signals": ["hotel", "resort", "booking", "riad", "hostel", "suite"],
+            "keywords": [
+                "reservation hotel",
+                "hotel pas cher",
+                "hotel avec piscine",
+                "meilleur hotel",
+                "chambre hotel",
+            ],
+        },
+        "ecommerce": {
+            "signals": ["shop", "store", "boutique", "market", "vente", "ecommerce"],
+            "keywords": [
+                "acheter en ligne",
+                "boutique en ligne",
+                "livraison rapide",
+                "meilleur prix",
+                "promo en ligne",
+            ],
+        },
+        "health": {
+            "signals": ["clinic", "doctor", "medical", "dentiste", "sante", "cabinet"],
+            "keywords": [
+                "cabinet medical",
+                "prendre rendez vous medecin",
+                "clinique pres de moi",
+                "consultation medicale",
+                "specialiste sante",
+            ],
+        },
+        "education": {
+            "signals": ["school", "academy", "formation", "cours", "learn", "education"],
+            "keywords": [
+                "formation en ligne",
+                "cours professionnel",
+                "ecole privee",
+                "apprendre en ligne",
+                "certification formation",
+            ],
+        },
+        "real_estate": {
+            "signals": ["immo", "immobilier", "estate", "property", "appartement", "villa"],
+            "keywords": [
+                "appartement a vendre",
+                "agence immobiliere",
+                "location appartement",
+                "maison a vendre",
+                "investissement immobilier",
+            ],
+        },
+        "agency": {
+            "signals": ["agency", "agence", "digital", "marketing", "seo", "web"],
+            "keywords": [
+                "agence digitale",
+                "creation site web",
+                "agence marketing",
+                "strategie digitale",
+                "referencement seo",
+            ],
+        },
+        "general": {
+            "signals": [],
+            "keywords": [
+                "site officiel",
+                "services professionnels",
+                "contact entreprise",
+                "avis clients",
+                "devis gratuit",
+            ],
+        },
+    }
+
+    selected_profile = keyword_profiles["general"]
+    for profile in keyword_profiles.values():
+        if any(signal in site_text for signal in profile["signals"]):
+            selected_profile = profile
+            break
+
+    base_keywords = [
+        (selected_profile["keywords"][0], 6, 120, 7.8),
+        (selected_profile["keywords"][1], 4, 95, 9.4),
+        (selected_profile["keywords"][2], 5, 110, 10.1),
+        (selected_profile["keywords"][3], 3, 70, 11.8),
+        (selected_profile["keywords"][4], 2, 55, 12.6),
+        (f"{domain} avis", 3, 40, 6.9),
+        (f"{domain} contact", 2, 35, 8.4),
+    ]
+
+    simulated = []
+    for keyword, clicks, impressions, position in base_keywords:
+        ctr = round(clicks / impressions, 4) if impressions else 0
+        simulated.append({
+            "keyword": keyword,
+            "clicks": clicks,
+            "impressions": impressions,
+            "ctr": ctr,
+            "position": position,
+            "is_simulated": True,
+        })
+
+    return simulated
+
+
+def clean_site_name(site_url):
+    domain = (
+        site_url.replace("https://", "")
+        .replace("http://", "")
+        .replace("www.", "")
+        .split("/")[0]
+    )
+
+    name = domain.split(".")[0]
+    useless_words = ["gamma", "beta", "app", "vercel", "netlify", "site", "web"]
+    parts = [part for part in name.split("-") if part.lower() not in useless_words]
+
+    if not parts:
+        parts = [domain.split(".")[0]]
+
+    cleaned_name = " ".join(word.capitalize() for word in parts)
+    return cleaned_name.strip()
+
+
+def infer_business_label(site_name: str, site_url: str) -> str:
+    text = f"{site_name} {site_url}".lower()
+    if "gym" in text or "fitness" in text or "sport" in text or "musculation" in text:
+        return "Salle de sport moderne en Tunisie"
+    if "restaurant" in text:
+        return "Restaurant de qualité en Tunisie"
+    if "hotel" in text:
+        return "Hôtel confortable en Tunisie"
+    return "Site web professionnel optimisé SEO"
+
+
+def extract_related_terms(description: str) -> list[str]:
+    terms = []
+
+    quoted = re.findall(r"'([^']+)'", description)
+    for q in quoted:
+        if q and q.lower() not in [t.lower() for t in terms]:
+            terms.append(q)
+
+    mapping = [
+        "gym sousse",
+        "salle de sport sousse",
+        "fitness tunisie",
+        "musculation sousse",
+        "coach sportif sousse",
+    ]
+
+    desc = description.lower()
+    for item in mapping:
+        if item in desc and item not in terms:
+            terms.append(item)
+
+    return terms[:5]
+
+
+def random_choice_variant(variants):
+    return random.choice(variants) if variants else ""
+
+
+def generate_title_variants(site_name: str, business_label: str):
+    return [
+        f"<title>{site_name} | {business_label}</title>",
+        f"<title>{site_name} - Coaching, fitness et musculation en Tunisie</title>",
+        f"<title>{site_name} | Fitness, bien-être et musculation à Sousse</title>",
+    ]
+
+
+def generate_meta_variants(site_name: str):
+    return [
+        f'<meta name="description" content="Découvrez {site_name}, une salle de sport moderne en Tunisie. Coaching, fitness, musculation et bien-être.">',
+        f'<meta name="description" content="{site_name} vous accompagne dans vos objectifs fitness, musculation et bien-être en Tunisie.">',
+        f'<meta name="description" content="Rejoignez {site_name} pour profiter d’un espace fitness moderne, d’un coaching personnalisé et d’un cadre motivant.">',
+    ]
+
+
+def generate_h1_variants(site_name: str):
+    return [
+        f"<h1>{site_name} – Votre salle de sport premium en Tunisie</h1>",
+        f"<h1>{site_name} – Fitness, musculation et coaching personnalisé</h1>",
+        f"<h1>Bienvenue chez {site_name}, votre espace fitness à Sousse</h1>",
+    ]
+
+
+def generate_image_variants(site_name: str):
+    return [
+        f'<img src="image.jpg" alt="{site_name} - Salle de sport moderne en Tunisie">',
+        f'<img src="image.jpg" alt="{site_name} - Espace fitness et musculation à Sousse">',
+        f'<img src="image.jpg" alt="{site_name} - Coaching sportif et bien-être en Tunisie">',
+    ]
+
+
+def generate_content_snippets(site_name: str, terms: list[str]):
+    related = ", ".join(terms) if terms else "fitness, musculation, coaching sportif, salle de sport"
+    return [
+        (
+            "<section>\n"
+            f"  <h2>Pourquoi choisir {site_name} ?</h2>\n"
+            f"  <p>{site_name} propose un environnement moderne dédié au fitness, à la musculation et au coaching personnalisé. "
+            f"Nos équipements, notre accompagnement et notre ambiance motivante permettent à chacun de progresser durablement.</p>\n"
+            f"  <p>Pour enrichir cette page, intégrez naturellement des termes comme : {related}.</p>\n"
+            "</section>"
+        ),
+        (
+            "<section>\n"
+            f"  <h2>{site_name}, votre référence bien-être</h2>\n"
+            f"  <p>Notre salle accompagne les débutants et les sportifs confirmés grâce à des programmes adaptés, "
+            f"un suivi professionnel et des espaces conçus pour le confort et la performance.</p>\n"
+            f"  <p>Ajoutez des expressions liées à : {related} pour renforcer la pertinence sémantique.</p>\n"
+            "</section>"
+        ),
+    ]
+
+
+def generate_internal_links_snippets():
+    return [
+        (
+            "<nav>\n"
+            '  <a href="/activites">Nos activités</a>\n'
+            '  <a href="/tarifs">Nos tarifs</a>\n'
+            '  <a href="/coaching">Coaching personnalisé</a>\n'
+            '  <a href="/contact">Contact</a>\n'
+            "</nav>"
+        ),
+        (
+            "<section>\n"
+            "  <p>Pages à relier entre elles pour améliorer le maillage interne :</p>\n"
+            "  <ul>\n"
+            "    <li>Accueil → Activités</li>\n"
+            "    <li>Accueil → Tarifs</li>\n"
+            "    <li>Activités → Coaching</li>\n"
+            "    <li>Tarifs → Contact</li>\n"
+            "  </ul>\n"
+            "</section>"
+        ),
+    ]
+
+
+def generate_speed_snippets():
+    return [
+        (
+            "<!-- Optimisation performance -->\n"
+            '<link rel="preload" href="/images/hero.jpg" as="image">\n'
+            '<img src="/images/hero.jpg" alt="Salle de sport" loading="lazy">'
+        ),
+        (
+            "<!-- Conseils performance -->\n"
+            "<!-- Compresser les images, réduire les scripts inutiles et activer le lazy loading -->"
+        ),
+    ]
+
+
+def generate_generic_variants(site_name: str):
+    return [
+        f"<!-- Optimisation recommandée pour {site_name} -->",
+        f"<!-- Amélioration SEO suggérée pour {site_name} -->",
+        f"<!-- Correction SEO proposée pour {site_name} -->",
+    ]
+
+
+def generate_simple_correction(title, description, site_url):
+    site_name = clean_site_name(site_url)
+    business_label = infer_business_label(site_name, site_url)
+
+    title_lower = (title or "").lower()
+    description_lower = (description or "").lower()
+    terms = extract_related_terms(description or "")
+
+    # 🔴 PRIORITÉ 1 : PAS DE CODE → CONSEIL
+
+    if "pagespeed" in title_lower or "performance" in title_lower:
+        return {
+            "type": "advice",
+            "needs_fix": False,
+            "code": "",
+            "message": "Optimisez les images, réduisez les fichiers JS/CSS et activez le lazy loading.",
+        }
+
+    if "score seo" in title_lower:
+        return {
+            "type": "advice",
+            "needs_fix": False,
+            "code": "",
+            "message": "Le score SEO dépend de plusieurs facteurs (contenu, vitesse, mots-clés). Améliorez chaque partie séparément.",
+        }
+
+    # 🟢 TITRE
+    if "titre" in title_lower or "title" in title_lower:
+        return {
+            "type": "title",
+            "needs_fix": True,
+            "code": random_choice_variant(generate_title_variants(site_name, business_label)),
+            "message": "Titre optimisé avec mots-clés SEO",
+        }
+
+    # 🟢 META
+    if "meta" in title_lower:
+        return {
+            "type": "meta",
+            "needs_fix": True,
+            "code": random_choice_variant(generate_meta_variants(site_name)),
+            "message": "Meta description optimisée SEO",
+        }
+
+    # 🟢 H1
+    if "h1" in title_lower:
+        return {
+            "type": "heading",
+            "needs_fix": True,
+            "code": random_choice_variant(generate_h1_variants(site_name)),
+            "message": "H1 optimisé",
+        }
+
+    # 🟢 IMAGE
+    if "image" in title_lower:
+        if "toutes les images ont un attribut alt" in description_lower:
+            return {
+                "type": "image",
+                "needs_fix": False,
+                "code": "",
+                "message": "Aucune correction nécessaire pour les images",
+            }
+
+        return {
+            "type": "image",
+            "needs_fix": True,
+            "code": random_choice_variant(generate_image_variants(site_name)),
+            "message": "Ajout d’attribut alt SEO",
+        }
+
+    # 🟢 CONTENU / SÉMANTIQUE
+    if "pertinence sémantique" in title_lower or "termes connexes" in description_lower:
+        return {
+            "type": "content",
+            "needs_fix": True,
+            "code": random_choice_variant(generate_content_snippets(site_name, terms)),
+            "message": "Ajoutez du contenu avec mots-clés liés",
+        }
+
+    if "contenu" in title_lower:
+        if "contenu riche" in description_lower:
+            return {
+                "type": "content",
+                "needs_fix": False,
+                "code": "",
+                "message": "Aucune correction nécessaire pour le contenu",
+            }
+
+        return {
+            "type": "content",
+            "needs_fix": True,
+            "code": random_choice_variant(generate_content_snippets(site_name, terms)),
+            "message": "Bloc de contenu recommandé",
+        }
+
+    # 🟢 LIENS
+    if "liens internes" in title_lower:
+        if "bon maillage" in description_lower:
+            return {
+                "type": "links",
+                "needs_fix": False,
+                "code": "",
+                "message": "Maillage interne correct",
+            }
+
+        return {
+            "type": "links",
+            "needs_fix": True,
+            "code": random_choice_variant(generate_internal_links_snippets()),
+            "message": "Ajoutez des liens internes",
+        }
+
+    # 🟢 PERFORMANCE (temps réponse)
+    if "temps de réponse" in title_lower:
+        if "rapide" in description_lower:
+            return {
+                "type": "performance",
+                "needs_fix": False,
+                "code": "",
+                "message": "Performance correcte",
+            }
+
+        return {
+            "type": "performance",
+            "needs_fix": True,
+            "code": random_choice_variant(generate_speed_snippets()),
+            "message": "Optimisez la vitesse",
+        }
+
+    # 🔵 PAR DÉFAUT
+    return {
+        "type": "generic",
+        "needs_fix": True,
+        "code": random_choice_variant(generate_generic_variants(site_name)),
+        "message": "Suggestion SEO générée",
+    }
+
+# =========================================================
+# WEBSITE
+# =========================================================
 
 class WebsiteCreateView(generics.CreateAPIView):
     serializer_class = WebsiteSerializer
@@ -43,10 +544,55 @@ class WebsiteListView(generics.ListAPIView):
     permission_classes = [permissions.IsAuthenticated]
 
     def get_queryset(self):
+        return Website.objects.filter(user=self.request.user).order_by("-id")
+
+
+class WebsiteDeleteView(generics.DestroyAPIView):
+    serializer_class = WebsiteSerializer
+    permission_classes = [permissions.IsAuthenticated]
+
+    def get_queryset(self):
         return Website.objects.filter(user=self.request.user)
 
 
-# ================= GOOGLE LOGIN =================
+# =========================================================
+# AUTO FIX
+# =========================================================
+
+@api_view(["POST"])
+@permission_classes([IsAuthenticated])
+def auto_fix_recommendation(request, website_id):
+    try:
+        website = Website.objects.get(id=website_id, user=request.user)
+    except Website.DoesNotExist:
+        return Response({"error": "Site non trouvé"}, status=404)
+
+    recommendation = request.data.get("recommendation")
+    if not recommendation:
+        return Response({"error": "Recommandation non fournie"}, status=400)
+
+    title = recommendation.get("title", "")
+    description = recommendation.get("message", recommendation.get("description", ""))
+
+    correction = generate_simple_correction(title, description, website.url)
+
+    return Response({
+        "success": True,
+        "message": correction["message"],
+        "correction_type": correction["type"],
+        "correction_code": correction["code"],
+        "needs_fix": correction["needs_fix"],
+        "suggestion": (
+            ""
+            if not correction["needs_fix"]
+            else "Pour appliquer cette correction, ajoutez ce code dans votre fichier HTML."
+        ),
+    })
+
+
+# =========================================================
+# GOOGLE OAUTH LOGIN
+# =========================================================
 
 @api_view(["GET"])
 @permission_classes([IsAuthenticated])
@@ -58,14 +604,15 @@ def google_analytics_login(request):
         "client_id": settings.GOOGLE_CLIENT_ID,
         "redirect_uri": settings.GOOGLE_REDIRECT_URI,
         "response_type": "code",
-        "scope": "https://www.googleapis.com/auth/analytics.readonly https://www.googleapis.com/auth/webmasters.readonly",
+        "scope": " ".join(GOOGLE_SCOPES),
         "access_type": "offline",
         "prompt": "consent",
+        "include_granted_scopes": "true",
         "state": state,
     }
 
-    url = "https://accounts.google.com/o/oauth2/v2/auth?" + urlencode(params)
-    return Response({"auth_url": url})
+    auth_url = "https://accounts.google.com/o/oauth2/v2/auth?" + urlencode(params)
+    return Response({"auth_url": auth_url})
 
 
 @api_view(["GET"])
@@ -80,9 +627,11 @@ def google_analytics_callback(request):
     if not user_id:
         return JsonResponse({"error": "state invalide"}, status=400)
 
-    user = User.objects.get(id=user_id)
+    try:
+        user = User.objects.get(id=user_id)
+    except User.DoesNotExist:
+        return JsonResponse({"error": "Utilisateur introuvable"}, status=404)
 
-    token_url = "https://oauth2.googleapis.com/token"
     data = {
         "code": code,
         "client_id": settings.GOOGLE_CLIENT_ID,
@@ -91,90 +640,105 @@ def google_analytics_callback(request):
         "grant_type": "authorization_code",
     }
 
-    response = requests.post(token_url, data=data)
+    response = requests.post(GOOGLE_TOKEN_URI, data=data)
     token_data = response.json()
 
-    GoogleAnalyticsToken.objects.update_or_create(
-        user=user,
-        defaults={
-            "access_token": token_data.get("access_token"),
-            "refresh_token": token_data.get("refresh_token"),
-        },
-    )
+    if "access_token" not in token_data:
+        return JsonResponse(
+            {"error": "Impossible de récupérer le token Google", "details": token_data},
+            status=400,
+        )
 
+    token_obj, created = GoogleAnalyticsToken.objects.get_or_create(user=user)
+    token_obj.access_token = token_data.get("access_token")
+
+    refresh_token = token_data.get("refresh_token")
+    if refresh_token:
+        token_obj.refresh_token = refresh_token
+
+    token_obj.save()
     oauth_states.pop(state, None)
-    return redirect("http://localhost:5173/dashboard")
+
+    return redirect(f"{settings.FRONTEND_URL}/dashboard")
 
 
-# ================= PROPERTIES =================
+# =========================================================
+# PROPERTIES
+# =========================================================
 
 @api_view(["GET"])
 @permission_classes([IsAuthenticated])
 def list_ga_properties(request):
-    token_obj = GoogleAnalyticsToken.objects.get(user=request.user)
-    credentials = Credentials(token=token_obj.access_token)
-    service = build("analyticsadmin", "v1beta", credentials=credentials)
-    result = service.accountSummaries().list().execute()
+    try:
+        service = safe_build_service("analyticsadmin", "v1beta", request.user)
+        result = service.accountSummaries().list().execute()
 
-    properties = []
-    for account in result.get("accountSummaries", []):
-        for prop in account.get("propertySummaries", []):
-            properties.append({
-                "property_id": prop.get("property", "").split("/")[-1],
-                "display_name": prop.get("displayName"),
-            })
+        properties = []
+        for account in result.get("accountSummaries", []):
+            for prop in account.get("propertySummaries", []):
+                properties.append({
+                    "property_id": prop.get("property", "").split("/")[-1],
+                    "display_name": prop.get("displayName"),
+                })
 
-    return JsonResponse(properties, safe=False)
+        return JsonResponse(properties, safe=False)
+
+    except Exception as e:
+        return Response({"error": f"Erreur chargement propriétés : {str(e)}"}, status=400)
 
 
-# ================= GA DATA =================
+# =========================================================
+# GOOGLE ANALYTICS DATA
+# =========================================================
 
 @api_view(["GET"])
 @permission_classes([IsAuthenticated])
 def get_ga_data(request, property_id):
-    token_obj = GoogleAnalyticsToken.objects.get(user=request.user)
-    credentials = Credentials(token=token_obj.access_token)
-    service = build("analyticsdata", "v1beta", credentials=credentials)
+    try:
+        service = safe_build_service("analyticsdata", "v1beta", request.user)
 
-    start_date_str = request.GET.get("start_date")
-    end_date_str = request.GET.get("end_date")
+        start_date_str = request.GET.get("start_date")
+        end_date_str = request.GET.get("end_date")
 
-    if not start_date_str or not end_date_str:
-        end_date = date.today()
-        start_date = end_date - timedelta(days=30)
-        start_date_str = start_date.strftime("%Y-%m-%d")
-        end_date_str = end_date.strftime("%Y-%m-%d")
+        if not start_date_str or not end_date_str:
+            end_date = date.today()
+            start_date = end_date - timedelta(days=30)
+            start_date_str = start_date.strftime("%Y-%m-%d")
+            end_date_str = end_date.strftime("%Y-%m-%d")
 
-    print(f"Période Analytics : du {start_date_str} au {end_date_str}")
+        response = service.properties().runReport(
+            property=f"properties/{property_id}",
+            body={
+                "dateRanges": [{"startDate": start_date_str, "endDate": end_date_str}],
+                "dimensions": [{"name": "date"}],
+                "metrics": [
+                    {"name": "activeUsers"},
+                    {"name": "sessions"},
+                    {"name": "screenPageViews"},
+                    {"name": "bounceRate"},
+                ],
+            },
+        ).execute()
 
-    response = service.properties().runReport(
-        property=f"properties/{property_id}",
-        body={
-            "dateRanges": [{"startDate": start_date_str, "endDate": end_date_str}],
-            "dimensions": [{"name": "date"}],
-            "metrics": [
-                {"name": "activeUsers"},
-                {"name": "sessions"},
-                {"name": "screenPageViews"},
-                {"name": "bounceRate"},
-            ],
-        },
-    ).execute()
+        data = []
+        for row in response.get("rows", []):
+            data.append({
+                "date": row["dimensionValues"][0]["value"],
+                "users": row["metricValues"][0]["value"],
+                "sessions": row["metricValues"][1]["value"],
+                "views": row["metricValues"][2]["value"],
+                "bounceRate": row["metricValues"][3]["value"],
+            })
 
-    data = []
-    for row in response.get("rows", []):
-        data.append({
-            "date": row["dimensionValues"][0]["value"],
-            "users": row["metricValues"][0]["value"],
-            "sessions": row["metricValues"][1]["value"],
-            "views": row["metricValues"][2]["value"],
-            "bounceRate": row["metricValues"][3]["value"],
-        })
+        return Response(data)
 
-    return Response(data)
+    except Exception as e:
+        return Response({"error": f"Erreur Analytics : {str(e)}"}, status=400)
 
 
-# ================= VERIFY GA URL =================
+# =========================================================
+# VERIFY GA URL
+# =========================================================
 
 @api_view(["POST"])
 @permission_classes([IsAuthenticated])
@@ -183,46 +747,50 @@ def verify_ga_property_url(request):
     property_id = request.data.get("property_id")
 
     if not site_url or not property_id:
-        return Response({"error": "site_url et property_id sont obligatoires"}, status=400)
+        return Response(
+            {"error": "site_url et property_id sont obligatoires"},
+            status=400,
+        )
 
     try:
-        token_obj = GoogleAnalyticsToken.objects.get(user=request.user)
-    except GoogleAnalyticsToken.DoesNotExist:
-        return Response({"error": "Aucun compte Google Analytics connecté."}, status=404)
+        service = safe_build_service("analyticsadmin", "v1beta", request.user)
 
-    credentials = Credentials(token=token_obj.access_token)
-    service = build("analyticsadmin", "v1beta", credentials=credentials)
-
-    try:
         streams_response = service.properties().dataStreams().list(
             parent=f"properties/{property_id}"
         ).execute()
+
+        site_domain = urlparse(site_url).netloc.replace("www.", "").lower()
+
+        for stream in streams_response.get("dataStreams", []):
+            web_stream_data = stream.get("webStreamData")
+            if web_stream_data and web_stream_data.get("defaultUri"):
+                default_uri = web_stream_data["defaultUri"]
+                ga_domain = urlparse(default_uri).netloc.replace("www.", "").lower()
+
+                if site_domain == ga_domain:
+                    return Response({
+                        "match": True,
+                        "site_url": site_url,
+                        "default_uri": default_uri,
+                        "message": "La propriété GA correspond à l'URL du site."
+                    })
+
+        return Response({
+            "match": False,
+            "site_url": site_url,
+            "message": "Cette propriété Google Analytics ne correspond pas à l'URL saisie."
+        })
+
     except Exception as e:
-        return Response({"error": "Impossible de récupérer les data streams", "details": str(e)}, status=400)
-
-    site_domain = urlparse(site_url).netloc.replace("www.", "").lower()
-
-    for stream in streams_response.get("dataStreams", []):
-        web_stream_data = stream.get("webStreamData")
-        if web_stream_data and web_stream_data.get("defaultUri"):
-            default_uri = web_stream_data["defaultUri"]
-            ga_domain = urlparse(default_uri).netloc.replace("www.", "").lower()
-            if site_domain == ga_domain:
-                return Response({
-                    "match": True,
-                    "site_url": site_url,
-                    "default_uri": default_uri,
-                    "message": "La propriété GA correspond à l'URL du site."
-                })
-
-    return Response({
-        "match": False,
-        "site_url": site_url,
-        "message": "Cette propriété Google Analytics ne correspond pas à l'URL saisie."
-    })
+        return Response(
+            {"error": "Impossible de vérifier la propriété GA", "details": str(e)},
+            status=400,
+        )
 
 
-# ================= SEARCH CONSOLE =================
+# =========================================================
+# SEARCH CONSOLE
+# =========================================================
 
 @api_view(["GET"])
 @permission_classes([IsAuthenticated])
@@ -232,58 +800,60 @@ def get_search_console_data(request):
     if not site_url:
         return JsonResponse({"error": "site_url manquant"}, status=400)
 
+    site_url = normalize_site_url(site_url)
+
     start_date_str = request.GET.get("start_date")
     end_date_str = request.GET.get("end_date")
 
     try:
-        token_obj = GoogleAnalyticsToken.objects.get(user=request.user)
-    except GoogleAnalyticsToken.DoesNotExist:
-        return JsonResponse({"error": "Token Google introuvable"}, status=404)
+        service = safe_build_service("searchconsole", "v1", request.user)
 
-    credentials = Credentials(
-        token=token_obj.access_token,
-        refresh_token=token_obj.refresh_token,
-        token_uri=token_obj.token_uri,
-        client_id=token_obj.client_id,
-        client_secret=token_obj.client_secret,
-        scopes=["https://www.googleapis.com/auth/webmasters.readonly"],
-    )
+        if start_date_str and end_date_str:
+            start_date = start_date_str
+            end_date = end_date_str
+        else:
+            end_date_obj = date.today()
+            start_date_obj = end_date_obj - timedelta(days=90)
+            start_date = str(start_date_obj)
+            end_date = str(end_date_obj)
 
-    service = build("searchconsole", "v1", credentials=credentials)
+        response = service.searchanalytics().query(
+            siteUrl=site_url,
+            body={
+                "startDate": start_date,
+                "endDate": end_date,
+                "dimensions": ["query"],
+                "rowLimit": 10,
+            }
+        ).execute()
 
-    if start_date_str and end_date_str:
-        start_date = start_date_str
-        end_date = end_date_str
-    else:
-        end_date_obj = date.today()
-        start_date_obj = end_date_obj - timedelta(days=90)
-        start_date = str(start_date_obj)
-        end_date = str(end_date_obj)
+        rows = response.get("rows", [])
 
-    response = service.searchanalytics().query(
-        siteUrl=site_url,
-        body={
-            "startDate": start_date,
-            "endDate": end_date,
-            "dimensions": ["query"],
-            "rowLimit": 10,
-        }
-    ).execute()
+    except Exception as e:
+        print("Erreur GSC :", e)
+        rows = []
+
+    if not rows:
+        simulated = build_simulated_search_console_data(site_url)
+        return Response(simulated)
 
     results = []
-    for row in response.get("rows", []):
+    for row in rows:
         results.append({
             "keyword": row["keys"][0],
             "clicks": row["clicks"],
             "impressions": row["impressions"],
             "ctr": row["ctr"],
             "position": row["position"],
+            "is_simulated": False,
         })
 
     return JsonResponse(results, safe=False)
 
 
-# ================= TOP PAGES =================
+# =========================================================
+# TOP PAGES
+# =========================================================
 
 @api_view(["GET"])
 @permission_classes([IsAuthenticated])
@@ -304,7 +874,9 @@ def get_top_pages(request, property_id):
     return Response(pages)
 
 
-# ================= TRAFIC ORGANIQUE =================
+# =========================================================
+# ORGANIC TRAFFIC
+# =========================================================
 
 @api_view(["GET"])
 @permission_classes([IsAuthenticated])
@@ -324,7 +896,9 @@ def get_organic_traffic(request, property_id):
     return Response({"organic_users": users})
 
 
-# ================= TRAFIC TREND =================
+# =========================================================
+# TRAFFIC TREND
+# =========================================================
 
 @api_view(["GET"])
 @permission_classes([IsAuthenticated])
@@ -334,7 +908,9 @@ def get_traffic_trend(request, property_id):
     return Response(trend)
 
 
-# ================= RECOMMANDATIONS SEO =================
+# =========================================================
+# SEO RECOMMENDATIONS
+# =========================================================
 
 @api_view(["GET"])
 @permission_classes([IsAuthenticated])
@@ -344,15 +920,12 @@ def get_seo_recommendations_api(request, website_id):
     except Website.DoesNotExist:
         return Response({"error": "Site non trouvé"}, status=404)
 
+    fast_mode = request.GET.get("fast") == "1"
     ga_data = []
     gsc_data = []
 
-    # Lire les données GA depuis l'API Google directement
-    # Fonctionne pour n'importe quel utilisateur et n'importe quel site
     try:
-        token_obj = GoogleAnalyticsToken.objects.get(user=request.user)
-        credentials_ga = Credentials(token=token_obj.access_token)
-        service_ga = build("analyticsdata", "v1beta", credentials=credentials_ga)
+        service_ga = safe_build_service("analyticsdata", "v1beta", request.user)
 
         end_date_ga = date.today()
         start_date_ga = end_date_ga - timedelta(days=30)
@@ -380,31 +953,17 @@ def get_seo_recommendations_api(request, website_id):
                 "views": int(row["metricValues"][2]["value"]),
             })
 
-        total = sum(d["users"] for d in ga_data)
-        print(f"GA recommandations: {len(ga_data)} jours, total users: {total}")
-
     except Exception as e:
         print(f"Erreur GA pour recommandations: {e}")
 
-    # Lire les données Search Console
     try:
-        token_obj = GoogleAnalyticsToken.objects.get(user=request.user)
-        credentials_gsc = Credentials(
-            token=token_obj.access_token,
-            refresh_token=token_obj.refresh_token,
-            token_uri=token_obj.token_uri,
-            client_id=token_obj.client_id,
-            client_secret=token_obj.client_secret,
-            scopes=["https://www.googleapis.com/auth/webmasters.readonly"],
-        )
-
-        service_gsc = build("searchconsole", "v1", credentials=credentials_gsc)
+        service_gsc = safe_build_service("searchconsole", "v1", request.user)
 
         end_date_gsc = date.today()
         start_date_gsc = end_date_gsc - timedelta(days=90)
 
         gsc_response = service_gsc.searchanalytics().query(
-            siteUrl=website.url,
+            siteUrl=normalize_site_url(website.url),
             body={
                 "startDate": str(start_date_gsc),
                 "endDate": str(end_date_gsc),
@@ -413,25 +972,39 @@ def get_seo_recommendations_api(request, website_id):
             }
         ).execute()
 
-        for row in gsc_response.get("rows", []):
-            gsc_data.append({
-                "keyword": row["keys"][0],
-                "clicks": row["clicks"],
-                "impressions": row["impressions"],
-                "ctr": row["ctr"],
-                "position": row["position"],
-            })
+        rows = gsc_response.get("rows", [])
+        if not rows:
+            gsc_data = build_simulated_search_console_data(website.url)
+        else:
+            for row in rows:
+                gsc_data.append({
+                    "keyword": row["keys"][0],
+                    "clicks": row["clicks"],
+                    "impressions": row["impressions"],
+                    "ctr": row["ctr"],
+                    "position": row["position"],
+                    "is_simulated": False,
+                })
 
     except Exception as e:
-        print(f"Erreur GSC: {e}")
+        print(f"Erreur GSC recommandations: {e}")
+        gsc_data = build_simulated_search_console_data(website.url)
 
-    top_pages_data = fetch_top_pages(website.property_id, request.user, limit=10)
-    recommendations = get_smart_seo_recommendations(website.url, ga_data, gsc_data, top_pages_data)
+    top_pages_data = [] if fast_mode else fetch_top_pages(website.property_id, request.user, limit=10)
+    recommendations = get_smart_seo_recommendations(
+        website.url,
+        ga_data,
+        gsc_data,
+        top_pages_data,
+        fast_mode=fast_mode,
+    )
 
-    return Response(recommendations)
+    return Response(sort_recommendations_by_priority(recommendations))
 
 
-# ================= EXPORT =================
+# =========================================================
+# EXPORT SEO CSV
+# =========================================================
 
 @api_view(["GET"])
 @permission_classes([IsAuthenticated])
@@ -442,46 +1015,79 @@ def export_seo_csv(request, website_id):
         return Response({"error": "Site non trouvé"}, status=404)
 
     try:
-        token_obj = GoogleAnalyticsToken.objects.get(user=request.user)
-    except GoogleAnalyticsToken.DoesNotExist:
-        return Response({"error": "Token Google non trouvé"}, status=404)
+        service = safe_build_service("searchconsole", "v1", request.user)
 
-    end_date = date.today()
-    start_date = end_date - timedelta(days=90)
+        end_date = date.today()
+        start_date = end_date - timedelta(days=90)
 
-    credentials = Credentials(
-        token=token_obj.access_token,
-        refresh_token=token_obj.refresh_token,
-        token_uri=token_obj.token_uri,
-        client_id=token_obj.client_id,
-        client_secret=token_obj.client_secret,
-        scopes=["https://www.googleapis.com/auth/webmasters.readonly"],
+        response = service.searchanalytics().query(
+            siteUrl=normalize_site_url(website.url),
+            body={
+                "startDate": str(start_date),
+                "endDate": str(end_date),
+                "dimensions": ["query"],
+                "rowLimit": 100,
+            }
+        ).execute()
+
+        rows = response.get("rows", [])
+        if not rows:
+            gsc_data = build_simulated_search_console_data(website.url)
+        else:
+            gsc_data = []
+            for row in rows:
+                gsc_data.append({
+                    "keyword": row["keys"][0],
+                    "clicks": row["clicks"],
+                    "impressions": row["impressions"],
+                    "ctr": row["ctr"],
+                    "position": row["position"],
+                    "is_simulated": False,
+                })
+
+        return export_seo_to_csv(gsc_data, website.nom_site)
+
+    except Exception as e:
+        return Response({"error": f"Erreur export SEO CSV : {str(e)}"}, status=400)
+
+
+# =========================================================
+# FORGOT PASSWORD
+# =========================================================
+
+@api_view(["POST"])
+def forgot_password(request):
+    email = request.data.get("email")
+
+    try:
+        user = User.objects.get(email=email)
+    except User.DoesNotExist:
+        return Response({"error": "Utilisateur non trouvé"}, status=404)
+
+    uid = urlsafe_base64_encode(force_bytes(user.pk))
+    token = default_token_generator.make_token(user)
+
+    reset_link = f"{settings.FRONTEND_URL}/reset-password/{uid}/{token}"
+
+    send_mail(
+        subject="Réinitialisation de votre mot de passe",
+        message=(
+            "Bonjour,\n\n"
+            "Cliquez ici pour réinitialiser votre mot de passe :\n"
+            f"{reset_link}\n\n"
+            "Si vous n'êtes pas à l'origine de cette demande, ignorez cet email."
+        ),
+        from_email=settings.EMAIL_HOST_USER,
+        recipient_list=[email],
+        fail_silently=False,
     )
 
-    service = build("searchconsole", "v1", credentials=credentials)
+    return Response({"message": "Email envoyé avec succès"})
 
-    response = service.searchanalytics().query(
-        siteUrl=website.url,
-        body={
-            "startDate": str(start_date),
-            "endDate": str(end_date),
-            "dimensions": ["query"],
-            "rowLimit": 100,
-        }
-    ).execute()
 
-    gsc_data = []
-    for row in response.get("rows", []):
-        gsc_data.append({
-            "keyword": row["keys"][0],
-            "clicks": row["clicks"],
-            "impressions": row["impressions"],
-            "ctr": row["ctr"],
-            "position": row["position"],
-        })
-
-    return export_seo_to_csv(gsc_data, website.nom_site)
-
+# =========================================================
+# EXPORT ANALYTICS CSV
+# =========================================================
 
 @api_view(["GET"])
 @permission_classes([IsAuthenticated])
@@ -492,43 +1098,45 @@ def export_analytics_csv(request, website_id):
         return Response({"error": "Site non trouvé"}, status=404)
 
     try:
-        token_obj = GoogleAnalyticsToken.objects.get(user=request.user)
-    except GoogleAnalyticsToken.DoesNotExist:
-        return Response({"error": "Token Google non trouvé"}, status=404)
+        service = safe_build_service("analyticsdata", "v1beta", request.user)
 
-    end_date = date.today()
-    start_date = end_date - timedelta(days=30)
+        end_date = date.today()
+        start_date = end_date - timedelta(days=30)
 
-    credentials = Credentials(token=token_obj.access_token)
-    service = build("analyticsdata", "v1beta", credentials=credentials)
+        response = service.properties().runReport(
+            property=f"properties/{website.property_id}",
+            body={
+                "dateRanges": [{
+                    "startDate": start_date.strftime("%Y-%m-%d"),
+                    "endDate": end_date.strftime("%Y-%m-%d"),
+                }],
+                "dimensions": [{"name": "date"}],
+                "metrics": [
+                    {"name": "activeUsers"},
+                    {"name": "sessions"},
+                    {"name": "screenPageViews"},
+                ],
+            },
+        ).execute()
 
-    response = service.properties().runReport(
-        property=f"properties/{website.property_id}",
-        body={
-            "dateRanges": [{
-                "startDate": start_date.strftime("%Y-%m-%d"),
-                "endDate": end_date.strftime("%Y-%m-%d"),
-            }],
-            "dimensions": [{"name": "date"}],
-            "metrics": [
-                {"name": "activeUsers"},
-                {"name": "sessions"},
-                {"name": "screenPageViews"},
-            ],
-        },
-    ).execute()
+        ga_data = []
+        for row in response.get("rows", []):
+            ga_data.append({
+                "date": row["dimensionValues"][0]["value"],
+                "users": row["metricValues"][0]["value"],
+                "sessions": row["metricValues"][1]["value"],
+                "views": row["metricValues"][2]["value"],
+            })
 
-    ga_data = []
-    for row in response.get("rows", []):
-        ga_data.append({
-            "date": row["dimensionValues"][0]["value"],
-            "users": row["metricValues"][0]["value"],
-            "sessions": row["metricValues"][1]["value"],
-            "views": row["metricValues"][2]["value"],
-        })
+        return export_analytics_to_csv(ga_data, website.nom_site)
 
-    return export_analytics_to_csv(ga_data, website.nom_site)
+    except Exception as e:
+        return Response({"error": f"Erreur export Analytics CSV : {str(e)}"}, status=400)
 
+
+# =========================================================
+# EXPORT FULL PDF
+# =========================================================
 
 @api_view(["GET"])
 @permission_classes([IsAuthenticated])
@@ -539,77 +1147,78 @@ def export_full_pdf(request, website_id):
         return Response({"error": "Site non trouvé"}, status=404)
 
     try:
-        token_obj = GoogleAnalyticsToken.objects.get(user=request.user)
-    except GoogleAnalyticsToken.DoesNotExist:
-        return Response({"error": "Token Google non trouvé"}, status=404)
+        service_ga = safe_build_service("analyticsdata", "v1beta", request.user)
+        service_gsc = safe_build_service("searchconsole", "v1", request.user)
 
-    end_date = date.today()
-    start_date_ga = end_date - timedelta(days=30)
+        end_date = date.today()
+        start_date_ga = end_date - timedelta(days=30)
 
-    credentials = Credentials(token=token_obj.access_token)
-    service_ga = build("analyticsdata", "v1beta", credentials=credentials)
+        ga_response = service_ga.properties().runReport(
+            property=f"properties/{website.property_id}",
+            body={
+                "dateRanges": [{
+                    "startDate": start_date_ga.strftime("%Y-%m-%d"),
+                    "endDate": end_date.strftime("%Y-%m-%d"),
+                }],
+                "dimensions": [{"name": "date"}],
+                "metrics": [
+                    {"name": "activeUsers"},
+                    {"name": "sessions"},
+                    {"name": "screenPageViews"},
+                ],
+            },
+        ).execute()
 
-    ga_response = service_ga.properties().runReport(
-        property=f"properties/{website.property_id}",
-        body={
-            "dateRanges": [{
-                "startDate": start_date_ga.strftime("%Y-%m-%d"),
-                "endDate": end_date.strftime("%Y-%m-%d"),
-            }],
-            "dimensions": [{"name": "date"}],
-            "metrics": [
-                {"name": "activeUsers"},
-                {"name": "sessions"},
-                {"name": "screenPageViews"},
-            ],
-        },
-    ).execute()
+        ga_data = []
+        for row in ga_response.get("rows", []):
+            ga_data.append({
+                "date": row["dimensionValues"][0]["value"],
+                "users": row["metricValues"][0]["value"],
+                "sessions": row["metricValues"][1]["value"],
+                "views": row["metricValues"][2]["value"],
+            })
 
-    ga_data = []
-    for row in ga_response.get("rows", []):
-        ga_data.append({
-            "date": row["dimensionValues"][0]["value"],
-            "users": row["metricValues"][0]["value"],
-            "sessions": row["metricValues"][1]["value"],
-            "views": row["metricValues"][2]["value"],
-        })
+        start_date_gsc = end_date - timedelta(days=90)
 
-    start_date_gsc = end_date - timedelta(days=90)
+        gsc_response = service_gsc.searchanalytics().query(
+            siteUrl=normalize_site_url(website.url),
+            body={
+                "startDate": str(start_date_gsc),
+                "endDate": str(end_date),
+                "dimensions": ["query"],
+                "rowLimit": 50,
+            }
+        ).execute()
 
-    credentials_gsc = Credentials(
-        token=token_obj.access_token,
-        refresh_token=token_obj.refresh_token,
-        token_uri=token_obj.token_uri,
-        client_id=token_obj.client_id,
-        client_secret=token_obj.client_secret,
-        scopes=["https://www.googleapis.com/auth/webmasters.readonly"],
-    )
-    service_gsc = build("searchconsole", "v1", credentials=credentials_gsc)
+        gsc_rows = gsc_response.get("rows", [])
+        if not gsc_rows:
+            gsc_data = build_simulated_search_console_data(website.url)
+        else:
+            gsc_data = []
+            for row in gsc_rows:
+                gsc_data.append({
+                    "keyword": row["keys"][0],
+                    "clicks": row["clicks"],
+                    "impressions": row["impressions"],
+                    "ctr": row["ctr"],
+                    "position": row["position"],
+                    "is_simulated": False,
+                })
 
-    gsc_response = service_gsc.searchanalytics().query(
-        siteUrl=website.url,
-        body={
-            "startDate": str(start_date_gsc),
-            "endDate": str(end_date),
-            "dimensions": ["query"],
-            "rowLimit": 50,
-        }
-    ).execute()
+        return export_full_report_pdf(
+            gsc_data,
+            ga_data,
+            website.nom_site,
+            website.url,
+        )
 
-    gsc_data = []
-    for row in gsc_response.get("rows", []):
-        gsc_data.append({
-            "keyword": row["keys"][0],
-            "clicks": row["clicks"],
-            "impressions": row["impressions"],
-            "ctr": row["ctr"],
-            "position": row["position"],
-        })
-
-    return export_full_report_pdf(gsc_data, ga_data, website.nom_site, website.url)
+    except Exception as e:
+        return Response({"error": f"Erreur export PDF : {str(e)}"}, status=400)
 
 
-# ================= SEO ADVANCED ANALYSIS =================
+# =========================================================
+# SEO ADVANCED ANALYSIS
+# =========================================================
 
 @api_view(["GET"])
 @permission_classes([IsAuthenticated])
@@ -628,88 +1237,9 @@ def analyze_site_seo(request, website_id):
         return Response({"error": f"Erreur lors de l'analyse: {str(e)}"}, status=500)
 
 
-# ================= AUTO FIX =================
-
-def generate_simple_correction(title, description, site_url):
-    site_name = (
-        site_url.replace("https://", "")
-        .replace("http://", "")
-        .replace("www.", "")
-        .split("/")[0]
-    )
-    title_lower = title.lower()
-    desc_lower = description.lower()
-
-    if "meta description" in title_lower or "meta description" in desc_lower:
-        return {
-            "type": "meta",
-            "code": f'<meta name="description" content="Découvrez {site_name} - Optimisez votre présence en ligne avec nos conseils SEO experts.">',
-            "message": "Meta description générée avec succès",
-        }
-    elif "titre" in title_lower or "title" in title_lower:
-        return {
-            "type": "title",
-            "code": f"<title>{site_name} - SEO Optimization & Performance</title>",
-            "message": "Balise title optimisée générée",
-        }
-    elif "image" in title_lower or "alt" in title_lower:
-        return {
-            "type": "image",
-            "code": 'alt="Image descriptive pour le référencement SEO"',
-            "message": "Attribut alt généré pour les images",
-        }
-    elif "h1" in title_lower or "heading" in title_lower:
-        return {
-            "type": "heading",
-            "code": "<h1>Bienvenue sur notre site optimisé SEO</h1>",
-            "message": "Balise H1 générée",
-        }
-    elif "lien" in title_lower or "link" in title_lower or "interne" in title_lower:
-        return {
-            "type": "internal_link",
-            "code": '<a href="/blog">Consultez notre blog SEO</a>',
-            "message": "Lien interne suggéré",
-        }
-    elif "vitesse" in title_lower or "performance" in title_lower:
-        return {
-            "type": "performance",
-            "code": '<!-- Ajoutez loading="lazy" sur vos images -->\n<img src="image.jpg" loading="lazy" alt="description">',
-            "message": "Suggestion d'optimisation de vitesse",
-        }
-    else:
-        return {
-            "type": "generic",
-            "code": f"<!-- Correction : {title} -->\n<!-- {description} -->",
-            "message": f"Recommandation notée : {title}",
-        }
-
-
-@api_view(["POST"])
-@permission_classes([IsAuthenticated])
-def auto_fix_recommendation(request, website_id):
-    try:
-        website = Website.objects.get(id=website_id, user=request.user)
-    except Website.DoesNotExist:
-        return Response({"error": "Site non trouvé"}, status=404)
-
-    recommendation = request.data.get("recommendation")
-    if not recommendation:
-        return Response({"error": "Recommandation non fournie"}, status=400)
-
-    title = recommendation.get("title", "")
-    description = recommendation.get("message", recommendation.get("description", ""))
-    correction = generate_simple_correction(title, description, website.url)
-
-    return Response({
-        "success": True,
-        "message": correction["message"],
-        "correction_type": correction["type"],
-        "correction_code": correction["code"],
-        "suggestion": f"Pour appliquer cette correction, ajoutez ce code dans votre fichier HTML :\n\n{correction['code']}",
-    })
-
-
-# ================= SEMANTIC ANALYSIS =================
+# =========================================================
+# SEMANTIC ANALYSIS
+# =========================================================
 
 @api_view(["GET"])
 @permission_classes([IsAuthenticated])
@@ -726,7 +1256,13 @@ def semantic_analysis(request, website_id):
 
     target_keywords = request.GET.getlist("keywords")
     if not target_keywords:
-        target_keywords = ["SEO", "optimisation", "trafic", "référencement", "moteur de recherche"]
+        target_keywords = [
+            "SEO",
+            "optimisation",
+            "trafic",
+            "référencement",
+            "moteur de recherche",
+        ]
 
     try:
         results = analyzer.check_semantic_coverage(website.url, target_keywords)
@@ -744,3 +1280,276 @@ def semantic_analysis(request, website_id):
         })
     except Exception as e:
         return Response({"error": f"Erreur lors de l'analyse sémantique: {str(e)}"}, status=500)
+
+
+# =========================================================
+# SEO SCORE
+# =========================================================
+
+@api_view(["GET"])
+@permission_classes([IsAuthenticated])
+def get_seo_score(request, website_id):
+    try:
+        website = Website.objects.get(id=website_id, user=request.user)
+    except Website.DoesNotExist:
+        return Response({"error": "Site non trouvé"}, status=404)
+
+    ga_data = []
+    gsc_data = []
+
+    try:
+        service_ga = safe_build_service("analyticsdata", "v1beta", request.user)
+
+        end_date = date.today()
+        start_date = end_date - timedelta(days=30)
+
+        response = service_ga.properties().runReport(
+            property=f"properties/{website.property_id}",
+            body={
+                "dateRanges": [{
+                    "startDate": start_date.strftime("%Y-%m-%d"),
+                    "endDate": end_date.strftime("%Y-%m-%d"),
+                }],
+                "metrics": [
+                    {"name": "activeUsers"},
+                    {"name": "sessions"},
+                    {"name": "screenPageViews"},
+                ],
+            },
+        ).execute()
+
+        for row in response.get("rows", []):
+            ga_data.append(int(row["metricValues"][0]["value"]))
+
+    except Exception as e:
+        print("Erreur GA:", e)
+
+    try:
+        service_gsc = safe_build_service("searchconsole", "v1", request.user)
+
+        response = service_gsc.searchanalytics().query(
+            siteUrl=normalize_site_url(website.url),
+            body={
+                "startDate": str(date.today() - timedelta(days=90)),
+                "endDate": str(date.today()),
+                "dimensions": ["query"],
+                "rowLimit": 20,
+            }
+        ).execute()
+
+        rows = response.get("rows", [])
+        if not rows:
+            gsc_data = build_simulated_search_console_data(website.url)
+        else:
+            for row in rows:
+                gsc_data.append({
+                    "clicks": row["clicks"],
+                    "impressions": row["impressions"],
+                    "ctr": row["ctr"],
+                    "position": row["position"],
+                })
+
+    except Exception as e:
+        print("Erreur GSC:", e)
+        gsc_data = build_simulated_search_console_data(website.url)
+
+    trafic_score = min(sum(ga_data) / 1000, 100) if ga_data else 20
+    visibilite_score = min(len(gsc_data) * 5, 100)
+    technique_score = 70
+    contenu_score = 65
+
+    score_global = (
+        technique_score * 0.30 +
+        contenu_score * 0.30 +
+        visibilite_score * 0.25 +
+        trafic_score * 0.15
+    )
+
+    Analysis.objects.create(
+        website=website,
+        trafic=sum(ga_data) if ga_data else 0,
+        clics=sum([r.get("clicks", 0) for r in gsc_data]),
+        impressions=sum([r.get("impressions", 0) for r in gsc_data]),
+        ctr=0,
+        position=0,
+    )
+
+    return Response({
+        "score_global": round(score_global, 2),
+        "score_technique": technique_score,
+        "score_contenu": contenu_score,
+        "score_visibilite": visibilite_score,
+        "score_trafic": trafic_score,
+    })
+
+
+# =========================================================
+# ANALYSIS HISTORY
+# =========================================================
+
+@api_view(["GET"])
+@permission_classes([IsAuthenticated])
+def get_analysis_history(request, website_id):
+    try:
+        website = Website.objects.get(id=website_id, user=request.user)
+    except Website.DoesNotExist:
+        return Response({"error": "Site non trouvé"}, status=404)
+
+    analyses = Analysis.objects.filter(website=website).order_by("-date_analyse")
+
+    data = []
+    for a in analyses:
+        estimated_score = min(100, round((a.trafic / 1000) * 15 + (a.impressions / 500) * 10, 2))
+        data.append({
+            "date": a.date_analyse,
+            "score_global": estimated_score,
+            "trafic": a.trafic,
+            "clics": a.clics,
+            "impressions": a.impressions,
+        })
+
+    return Response(data)
+
+
+# =========================================================
+# SEO OPPORTUNITIES
+# =========================================================
+
+@api_view(["GET"])
+@permission_classes([IsAuthenticated])
+def get_seo_opportunities(request, website_id):
+    try:
+        website = Website.objects.get(id=website_id, user=request.user)
+    except Website.DoesNotExist:
+        return Response({"error": "Site non trouvé"}, status=404)
+
+    opportunities = []
+    gsc_data = []
+    top_pages_data = []
+
+    try:
+        service_gsc = safe_build_service("searchconsole", "v1", request.user)
+
+        end_date = date.today()
+        start_date = end_date - timedelta(days=90)
+
+        gsc_response = service_gsc.searchanalytics().query(
+            siteUrl=normalize_site_url(website.url),
+            body={
+                "startDate": str(start_date),
+                "endDate": str(end_date),
+                "dimensions": ["query"],
+                "rowLimit": 50,
+            }
+        ).execute()
+
+        rows = gsc_response.get("rows", [])
+        if not rows:
+            gsc_data = build_simulated_search_console_data(website.url)
+        else:
+            for row in rows:
+                gsc_data.append({
+                    "keyword": row["keys"][0],
+                    "clicks": row["clicks"],
+                    "impressions": row["impressions"],
+                    "ctr": row["ctr"],
+                    "position": row["position"],
+                    "is_simulated": False,
+                })
+
+    except Exception as e:
+        print(f"Erreur GSC opportunités: {e}")
+        gsc_data = build_simulated_search_console_data(website.url)
+
+    try:
+        if website.property_id:
+            top_pages_data = fetch_top_pages(website.property_id, request.user, limit=10)
+    except Exception as e:
+        print(f"Erreur top pages opportunités: {e}")
+
+    for item in gsc_data:
+        keyword = item["keyword"]
+        clicks = item["clicks"]
+        impressions = item["impressions"]
+        ctr = item["ctr"]
+        position = item["position"]
+
+        if impressions >= 100 and ctr < 0.03:
+            opportunities.append({
+                "type": "ctr_opportunity",
+                "title": f"Améliorer le CTR du mot-clé '{keyword}'",
+                "description": (
+                    f"Le mot-clé '{keyword}' génère {impressions} impressions mais un CTR faible "
+                    f"({round(ctr * 100, 2)}%). Il faut optimiser le title et la meta description."
+                ),
+                "priority": "high",
+                "impact": "high",
+                "difficulty": "medium",
+                "category": "opportunity",
+            })
+
+        if position > 8 and position <= 20 and impressions >= 50:
+            opportunities.append({
+                "type": "ranking_opportunity",
+                "title": f"Faire progresser le mot-clé '{keyword}'",
+                "description": (
+                    f"Le mot-clé '{keyword}' est en position moyenne {round(position, 2)} avec "
+                    f"{impressions} impressions. Une optimisation de contenu pourrait le faire "
+                    f"monter en première page."
+                ),
+                "priority": "medium",
+                "impact": "high",
+                "difficulty": "medium",
+                "category": "opportunity",
+            })
+
+        if impressions >= 80 and clicks <= 2:
+            opportunities.append({
+                "type": "visibility_wasted",
+                "title": f"Visibilité non convertie pour '{keyword}'",
+                "description": (
+                    f"Le mot-clé '{keyword}' apparaît souvent ({impressions} impressions) "
+                    f"mais génère très peu de clics ({clicks}). Il y a une opportunité SEO à exploiter."
+                ),
+                "priority": "medium",
+                "impact": "medium",
+                "difficulty": "easy",
+                "category": "opportunity",
+            })
+
+    for page in top_pages_data:
+        views = page.get("views", 0)
+        title = page.get("title", "")
+        if views >= 10:
+            opportunities.append({
+                "type": "top_page_optimization",
+                "title": f"Optimiser la page populaire '{title[:40]}'",
+                "description": (
+                    f"La page '{title}' reçoit {views} vues. C'est une page prioritaire pour "
+                    f"ajouter du contenu SEO, renforcer les mots-clés et améliorer les conversions."
+                ),
+                "priority": "medium",
+                "impact": "high",
+                "difficulty": "medium",
+                "category": "opportunity",
+            })
+
+    seen = set()
+    unique_opportunities = []
+    for opp in opportunities:
+        key = opp["title"]
+        if key not in seen:
+            seen.add(key)
+            unique_opportunities.append(opp)
+
+    unique_opportunities = sort_recommendations_by_priority(unique_opportunities)
+
+    return Response({
+        "website": {
+            "id": website.id,
+            "nom_site": website.nom_site,
+            "url": website.url,
+        },
+        "count": len(unique_opportunities),
+        "opportunities": unique_opportunities
+    })

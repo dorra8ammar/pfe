@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { useNavigate, Link } from "react-router-dom";
+import { Link } from "react-router-dom";
 import api from "../services/api";
 
 function Register() {
@@ -11,8 +11,6 @@ function Register() {
   const [isLoading, setIsLoading] = useState(false);
   const [isRegistered, setIsRegistered] = useState(false);
 
-  const navigate = useNavigate();
-
   const handleSubmit = async (e) => {
     e.preventDefault();
     setIsLoading(true);
@@ -20,22 +18,30 @@ function Register() {
 
     try {
       await api.post("/auth/register/", {
-        username: username,
-        email: email,
-        password: password,
+        username,
+        email,
+        password,
       });
+
+      setUsername("");
+      setEmail("");
+      setPassword("");
       setIsRegistered(true);
     } catch (error) {
-      setErrorMessage(error.response?.data?.error || "Erreur lors de l'inscription");
+      setErrorMessage(
+        error.response?.data?.error || "Erreur lors de l'inscription."
+      );
       setTimeout(() => setErrorMessage(""), 3000);
+    } finally {
+      setIsLoading(false);
     }
-    setIsLoading(false);
   };
 
   const styles = {
     page: {
       minHeight: "100vh",
-      background: "linear-gradient(135deg, var(--bg-primary) 0%, var(--bg-secondary) 100%)",
+      background:
+        "linear-gradient(135deg, var(--bg-primary) 0%, var(--bg-secondary) 100%)",
       display: "flex",
       alignItems: "center",
       justifyContent: "center",
@@ -197,18 +203,35 @@ function Register() {
         <div style={styles.container}>
           <div style={styles.leftPanel}>
             <h1 style={styles.leftTitle}>
-              Bienvenue sur<br />
+              Bienvenue sur
+              <br />
               SEO<span style={{ color: "#c4b5fd" }}>mind</span>
             </h1>
           </div>
+
           <div style={styles.rightPanel}>
             <div style={styles.successBox}>
-              ✅ Compte créé avec succès ! En attente d'activation par l'administrateur.
+              ✅ Compte créé avec succès. En attente d'activation par
+              l'administrateur.
             </div>
-            <p style={{ color: "var(--text-secondary)", textAlign: "center", marginBottom: "20px" }}>
+            <p
+              style={{
+                color: "var(--text-secondary)",
+                textAlign: "center",
+                marginBottom: "20px",
+              }}
+            >
               Vous recevrez un email dès que votre compte sera activé.
             </p>
-            <Link to="/login" style={{ ...styles.submitBtn, textAlign: "center", textDecoration: "none", display: "block" }}>
+            <Link
+              to="/login"
+              style={{
+                ...styles.submitBtn,
+                textAlign: "center",
+                textDecoration: "none",
+                display: "block",
+              }}
+            >
               Retour à la connexion
             </Link>
           </div>
@@ -220,15 +243,17 @@ function Register() {
   return (
     <div style={styles.page}>
       <div style={styles.container}>
-        {/* Left Panel */}
         <div style={styles.leftPanel}>
           <h1 style={styles.leftTitle}>
-            Rejoignez<br />
+            Rejoignez
+            <br />
             SEO<span style={{ color: "#c4b5fd" }}>mind</span>
           </h1>
           <p style={styles.leftText}>
-            Créez votre compte gratuitement et découvrez comment booster votre visibilité en ligne.
+            Créez votre compte gratuitement et commencez à analyser la
+            visibilité de votre site web.
           </p>
+
           <div style={styles.leftStats}>
             <div style={styles.statBox}>
               <div style={styles.statNum}>10M+</div>
@@ -245,61 +270,76 @@ function Register() {
           </div>
         </div>
 
-        {/* Right Panel - Form */}
         <div style={styles.rightPanel}>
           <h2 style={styles.title}>Inscription</h2>
           <p style={styles.subtitle}>Crée ton compte gratuitement</p>
 
-          {errorMessage && (
-            <div style={styles.errorBox}>
-              {errorMessage}
-            </div>
-          )}
+          {errorMessage && <div style={styles.errorBox}>{errorMessage}</div>}
 
-          <form onSubmit={handleSubmit}>
+          <form onSubmit={handleSubmit} autoComplete="off">
             <div style={styles.inputGroup}>
-              <label style={styles.label}>Nom d'utilisateur</label>
+              <label style={styles.label} htmlFor="username">
+                Nom d'utilisateur
+              </label>
               <div style={styles.inputWrapper}>
                 <input
+                  id="username"
+                  name="username"
                   type="text"
-                  placeholder="johndoe"
+                  placeholder="Choisissez un nom d'utilisateur"
                   value={username}
                   onChange={(e) => setUsername(e.target.value)}
                   style={styles.input}
+                  autoComplete="off"
                   required
                 />
               </div>
             </div>
 
             <div style={styles.inputGroup}>
-              <label style={styles.label}>Email</label>
+              <label style={styles.label} htmlFor="email">
+                Email
+              </label>
               <div style={styles.inputWrapper}>
                 <input
+                  id="email"
+                  name="email"
                   type="email"
-                  placeholder="exemple@email.com"
+                  placeholder="Entrez votre adresse email"
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   style={styles.input}
+                  autoComplete="email"
                   required
                 />
               </div>
             </div>
 
             <div style={styles.inputGroup}>
-              <label style={styles.label}>Mot de passe</label>
+              <label style={styles.label} htmlFor="password">
+                Mot de passe
+              </label>
               <div style={styles.inputWrapper}>
                 <input
+                  id="password"
+                  name="password"
                   type={showPass ? "text" : "password"}
-                  placeholder="••••••••"
+                  placeholder="Créez un mot de passe sécurisé"
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   style={styles.input}
+                  autoComplete="new-password"
                   required
                 />
                 <button
                   type="button"
                   onClick={() => setShowPass(!showPass)}
                   style={styles.eyeBtn}
+                  aria-label={
+                    showPass
+                      ? "Masquer le mot de passe"
+                      : "Afficher le mot de passe"
+                  }
                 >
                   {showPass ? "🙈" : "👁️"}
                 </button>
@@ -319,7 +359,10 @@ function Register() {
           </form>
 
           <div style={styles.loginLink}>
-            Déjà un compte ? <Link to="/login" style={styles.linkText}>Se connecter</Link>
+            Déjà un compte ?{" "}
+            <Link to="/login" style={styles.linkText}>
+              Se connecter
+            </Link>
           </div>
         </div>
       </div>
