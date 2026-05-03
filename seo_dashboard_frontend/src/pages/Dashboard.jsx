@@ -1,4 +1,5 @@
 import { useEffect, useState, useCallback } from "react";
+import { Link } from "react-router-dom";
 import api from "../services/api";
 
 import {
@@ -57,6 +58,37 @@ const extractSiteNameFromUrl = (rawUrl) => {
     .join(" ");
 };
 
+const buildSafeFilename = (name) => {
+  const cleanName = (name || "site")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[^a-zA-Z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .toLowerCase();
+
+  const today = new Date().toISOString().slice(0, 10);
+  return `${cleanName || "site"}-${today}`;
+};
+
+const calculateHalfTrend = (items, key) => {
+  if (!Array.isArray(items) || items.length < 2) return null;
+
+  const midpoint = Math.floor(items.length / 2);
+  const firstHalf = items.slice(0, midpoint);
+  const secondHalf = items.slice(midpoint);
+  const sum = (rows) =>
+    rows.reduce((total, item) => total + (Number(item[key]) || 0), 0);
+
+  const previous = sum(firstHalf);
+  const current = sum(secondHalf);
+
+  if (previous === 0) {
+    return current > 0 ? 100 : null;
+  }
+
+  return ((current - previous) / previous) * 100;
+};
+
 function Dashboard() {
   const [url, setUrl] = useState("");
   const [nomSite, setNomSite] = useState("");
@@ -75,8 +107,9 @@ function Dashboard() {
 
   const [loading, setLoading] = useState(false);
   const [loadingTopPages, setLoadingTopPages] = useState(false);
-  const [loadingSeoScore, setLoadingSeoScore] = useState(false);
   const [deletingSiteId, setDeletingSiteId] = useState(null);
+  const [googleConnected, setGoogleConnected] = useState(null);
+  const [exportingType, setExportingType] = useState(null);
 
   const [currentPeriod, setCurrentPeriod] = useState("last30Days");
   const [currentSiteUrl, setCurrentSiteUrl] = useState("");
@@ -182,7 +215,6 @@ function Dashboard() {
   const fetchSEOScore = useCallback(async (websiteId) => {
     if (!websiteId) return null;
 
-    setLoadingSeoScore(true);
     try {
       const res = await api.get(`/seo-score/${websiteId}/`, {
         headers: getAuthHeader(),
@@ -193,8 +225,6 @@ function Dashboard() {
       console.error(error);
       setSeoScore(null);
       return null;
-    } finally {
-      setLoadingSeoScore(false);
     }
   }, []);
 
@@ -205,22 +235,79 @@ function Dashboard() {
     } catch (error) {
       console.error(error);
       setSites([]);
+      toast.error("Impossible de charger vos sites.");
     }
   }, []);
 
-  const fetchProperties = async () => {
+  const fetchProperties = useCallback(async ({ silent = false } = {}) => {
     try {
       const res = await api.get("/google-analytics/properties/", {
         headers: getAuthHeader(),
       });
-      setProperties(res.data || []);
-      toast.success("Propriétés chargées avec succès");
+      const loadedProperties = res.data || [];
+      setProperties(loadedProperties);
+
+      if (silent) {
+        return;
+      }
+
+      if (loadedProperties.length === 0) {
+        toast("Aucune propriété Google Analytics trouvée pour ce compte.");
+      } else {
+        toast.success(`${loadedProperties.length} propriété(s) chargée(s).`);
+      }
     } catch (error) {
       console.error(error);
       setProperties([]);
-      toast.error("Erreur lors du chargement des propriétés");
+      const apiMessage =
+        error.response?.data?.error ||
+        error.response?.data?.detail ||
+        "Erreur lors du chargement des propriétés.";
+      const normalizedMessage = apiMessage.toLowerCase();
+
+      if (error.response?.status === 401) {
+        toast.error("Session expirée. Veuillez vous reconnecter.");
+        window.location.replace("/login");
+      } else if (
+        normalizedMessage.includes("aucun compte google") ||
+        normalizedMessage.includes("connecté") ||
+        normalizedMessage.includes("connecte")
+      ) {
+        if (!silent) {
+          toast.error(`${apiMessage} Connectez Google puis réessayez.`);
+        }
+      } else if (apiMessage.toLowerCase().includes("google")) {
+        if (!silent) {
+          toast.error(apiMessage);
+        }
+      } else if (!silent) {
+        toast.error(`${apiMessage} Connectez Google puis réessayez.`);
+      }
     }
-  };
+  }, []);
+
+  const checkGoogleConnection = useCallback(async () => {
+    if (!localStorage.getItem("access")) return;
+
+    try {
+      const res = await api.get("/google-analytics/status/", {
+        headers: getAuthHeader(),
+      });
+      const isConnected = Boolean(res.data?.connected);
+      setGoogleConnected(isConnected);
+
+      if (isConnected) {
+        fetchProperties({ silent: true });
+      }
+    } catch (error) {
+      console.error(error);
+      setGoogleConnected(false);
+    }
+  }, [fetchProperties]);
+
+  useEffect(() => {
+    checkGoogleConnection();
+  }, [checkGoogleConnection]);
 
   useEffect(() => {
     fetchSites();
@@ -249,12 +336,16 @@ function Dashboard() {
     const finalNomSite = nomSite.trim() || extractSiteNameFromUrl(url);
 
     if (!url || !finalNomSite || !selectedPropertyId) {
-      setAddSiteError("Tous les champs sont requis.");
+      const message = "Tous les champs sont requis.";
+      setAddSiteError(message);
+      toast.error(message);
       return;
     }
 
     if (sites.some((site) => site.url === url)) {
-      setAddSiteError("Ce site existe déjà !");
+      const message = "Ce site existe déjà.";
+      setAddSiteError(message);
+      toast.error(message);
       return;
     }
 
@@ -266,7 +357,9 @@ function Dashboard() {
       );
 
       if (!verify.data.match) {
-        setAddSiteError("L'URL ne correspond pas à la propriété GA sélectionnée.");
+        const message = "L'URL ne correspond pas à la propriété GA sélectionnée.";
+        setAddSiteError(message);
+        toast.error(message);
         return;
       }
 
@@ -289,21 +382,10 @@ function Dashboard() {
       await fetchSites();
       toast.success("Site ajouté avec succès");
     } catch (error) {
-      setAddSiteError(
-        error.response?.data?.error || "Erreur lors de l'ajout du site."
-      );
-    }
-  };
-
-  const handleGoogleConnect = async () => {
-    try {
-      const res = await api.get("/google-analytics/login/", {
-        headers: getAuthHeader(),
-      });
-      window.location.href = res.data.auth_url;
-    } catch (error) {
-      console.error(error);
-      toast.error("Erreur lors de la connexion Google");
+      const message =
+        error.response?.data?.error || "Erreur lors de l'ajout du site.";
+      setAddSiteError(message);
+      toast.error(message);
     }
   };
 
@@ -343,6 +425,18 @@ function Dashboard() {
     await fetchSEOScore(site.id);
     if (showToast) {
       toast.success(`Site sélectionné : ${site.nom_site}`);
+    }
+  };
+
+  const connectGoogle = async () => {
+    try {
+      const res = await api.get("/google-analytics/login/", {
+        headers: getAuthHeader(),
+      });
+      window.location.href = res.data.auth_url;
+    } catch (error) {
+      console.error(error);
+      toast.error("Impossible de lancer la connexion Google.");
     }
   };
 
@@ -404,11 +498,13 @@ function Dashboard() {
     }
   };
 
-  const handleExport = async (endpoint, filename, mimeType = null) => {
+  const handleExport = async (endpoint, filename, mimeType = null, exportType = "export") => {
     if (!currentWebsiteId) {
       toast.error("Sélectionnez d'abord un site");
       return;
     }
+
+    setExportingType(exportType);
 
     try {
       const response = await api.get(endpoint, {
@@ -433,26 +529,38 @@ function Dashboard() {
           error.response?.data?.error || "Erreur lors de l'export"
         );
       }
+    } finally {
+      setExportingType(null);
     }
   };
+
+  const activeSite = sites.find(
+    (site) => String(site.id) === String(currentWebsiteId)
+  );
+  const exportBaseName = buildSafeFilename(activeSite?.nom_site || currentSiteUrl);
 
   const exportSEOCSV = () =>
     handleExport(
       `/export/seo-csv/${currentWebsiteId}/`,
-      `seo_report_${currentWebsiteId}.csv`
+      `${exportBaseName}-seo.csv`,
+      null,
+      "seo"
     );
 
   const exportAnalyticsCSV = () =>
     handleExport(
       `/export/analytics-csv/${currentWebsiteId}/`,
-      `analytics_report_${currentWebsiteId}.csv`
+      `${exportBaseName}-analytics.csv`,
+      null,
+      "analytics"
     );
 
   const exportFullPDF = () =>
     handleExport(
       `/export/full-pdf/${currentWebsiteId}/`,
-      `seo_full_report_${currentWebsiteId}.pdf`,
-      "application/pdf"
+      `${exportBaseName}-rapport-complet.pdf`,
+      "application/pdf",
+      "pdf"
     );
 
   const formattedChartData = [...gaData]
@@ -496,6 +604,9 @@ function Dashboard() {
   const totalUsers = gaData.reduce((sum, day) => sum + (Number(day.users) || 0), 0);
   const totalSessions = gaData.reduce((sum, day) => sum + (Number(day.sessions) || 0), 0);
   const totalViews = gaData.reduce((sum, day) => sum + (Number(day.views) || 0), 0);
+  const usersTrend = calculateHalfTrend(formattedChartData, "users");
+  const sessionsTrend = calculateHalfTrend(formattedChartData, "sessions");
+  const viewsTrend = calculateHalfTrend(formattedChartData, "views");
 
   const bounceRateValues = gaData
     .map((item) => Number(item.bounceRate))
@@ -507,6 +618,181 @@ function Dashboard() {
       : null;
 
   const hasSimulatedSeoData = seoData.some((item) => item.is_simulated);
+
+  const priorityActions = [];
+
+  if (!currentWebsiteId) {
+    priorityActions.push({
+      title: "Sélectionner un site",
+      description:
+        "Choisissez un site dans la liste pour afficher les données Analytics, Search Console et le score SEO.",
+      priority: "high",
+      source: "Configuration",
+    });
+  }
+
+  if (currentWebsiteId && !selectedPropertyId) {
+    priorityActions.push({
+      title: "Associer une propriété Google Analytics",
+      description:
+        "Le dashboard a besoin d'une propriété GA pour afficher le trafic, les pages vues et les pages populaires.",
+      priority: "high",
+      source: "Google Analytics",
+    });
+  }
+
+  if (seoScore) {
+    const scoreChecks = [
+      {
+        key: "score_global",
+        label: "Score global",
+        limit: 60,
+        priority: "high",
+        description:
+          "Le score global est faible. Ouvrez les recommandations IA pour traiter les corrections les plus importantes.",
+      },
+      {
+        key: "score_visibilite",
+        label: "Visibilité",
+        limit: 55,
+        priority: "medium",
+        description:
+          "La visibilité peut progresser. Priorisez les requêtes proches de la première page et améliorez les titles/meta.",
+      },
+      {
+        key: "score_contenu",
+        label: "Contenu",
+        limit: 60,
+        priority: "medium",
+        description:
+          "Le contenu peut être renforcé avec des sections utiles, des mots-clés naturels et un meilleur maillage interne.",
+      },
+      {
+        key: "score_trafic",
+        label: "Trafic",
+        limit: 45,
+        priority: "medium",
+        description:
+          "Le trafic reste bas. Optimisez les pages déjà visibles et ajoutez des appels à l'action clairs.",
+      },
+    ];
+
+    scoreChecks.forEach((check) => {
+      const value = Number(seoScore[check.key]);
+      if (!Number.isNaN(value) && value < check.limit) {
+        priorityActions.push({
+          title: `Améliorer ${check.label.toLowerCase()} (${Math.round(value)}/100)`,
+          description: check.description,
+          priority: check.priority,
+          source: "Score SEO",
+        });
+      }
+    });
+  }
+
+  const ctrOpportunity = seoData
+    .filter((row) => Number(row.impressions) >= 50 && Number(row.ctr) < 0.03)
+    .sort((a, b) => Number(b.impressions) - Number(a.impressions))[0];
+
+  if (ctrOpportunity) {
+    priorityActions.push({
+      title: `Améliorer le CTR de "${ctrOpportunity.keyword}"`,
+      description: `${ctrOpportunity.impressions} impressions avec un CTR de ${(
+        Number(ctrOpportunity.ctr) * 100
+      ).toFixed(1)}%. Travaillez le title et la meta description de la page ciblée.`,
+      priority: "high",
+      source: "Search Console",
+    });
+  }
+
+  const rankingOpportunity = seoData
+    .filter((row) => {
+      const position = Number(row.position);
+      return position > 8 && position <= 20 && Number(row.impressions) >= 30;
+    })
+    .sort((a, b) => Number(a.position) - Number(b.position))[0];
+
+  if (rankingOpportunity) {
+    priorityActions.push({
+      title: `Faire progresser "${rankingOpportunity.keyword}"`,
+      description: `Position moyenne ${Number(rankingOpportunity.position).toFixed(
+        1
+      )}. Ajoutez du contenu utile et des liens internes vers la page concernée.`,
+      priority: "medium",
+      source: "Search Console",
+    });
+  }
+
+  if (validTopPages.length > 0) {
+    const topPage = validTopPages[0];
+    priorityActions.push({
+      title: `Optimiser la page "${topPage.title}"`,
+      description: `${topPage.views.toLocaleString()} vues. Cette page reçoit déjà du trafic : améliorez son contenu, son CTA et ses liens internes.`,
+      priority: "medium",
+      source: "Analytics",
+    });
+  }
+
+  const seoQuickWins = seoData
+    .map((row) => {
+      const impressions = Number(row.impressions) || 0;
+      const ctr = Number(row.ctr) || 0;
+      const position = Number(row.position) || 0;
+      let type = "";
+      let action = "";
+      let priority = "medium";
+
+      if (impressions >= 50 && ctr < 0.03) {
+        type = "CTR faible";
+        action = "Réécrire le title et la meta description pour rendre le résultat plus cliquable.";
+        priority = "high";
+      } else if (position > 8 && position <= 20) {
+        type = "Proche page 1";
+        action = "Renforcer le contenu et ajouter des liens internes vers la page ciblée.";
+      } else if (impressions >= 80 && Number(row.clicks) <= 2) {
+        type = "Visibilité non convertie";
+        action = "Clarifier l'intention de recherche et améliorer l'extrait affiché sur Google.";
+      }
+
+      if (!type) return null;
+
+      return {
+        keyword: row.keyword,
+        impressions,
+        ctr,
+        position,
+        clicks: Number(row.clicks) || 0,
+        type,
+        action,
+        priority,
+        score: impressions + Math.max(0, 20 - position) * 10,
+      };
+    })
+    .filter(Boolean)
+    .sort((a, b) => b.score - a.score)
+    .slice(0, 4);
+
+  const dedupedPriorityActions = [];
+  const seenActionTitles = new Set();
+  for (const action of priorityActions) {
+    if (seenActionTitles.has(action.title)) continue;
+    seenActionTitles.add(action.title);
+    dedupedPriorityActions.push(action);
+  }
+
+  const priorityOrder = { high: 0, medium: 1, low: 2 };
+  const visiblePriorityActions = dedupedPriorityActions
+    .sort(
+      (a, b) =>
+        (priorityOrder[a.priority] ?? 9) - (priorityOrder[b.priority] ?? 9)
+    )
+    .slice(0, 3);
+
+  const priorityBadgeConfig = {
+    high: { label: "Priorité haute", color: "#dc2626", bg: "#fee2e2" },
+    medium: { label: "Priorité moyenne", color: "#d97706", bg: "#fef3c7" },
+    low: { label: "Priorité basse", color: "#059669", bg: "#d1fae5" },
+  };
 
   const styles = {
     searchContainer: {
@@ -590,6 +876,10 @@ function Dashboard() {
       cursor: "pointer",
       fontWeight: "bold",
     },
+    disabledButton: {
+      opacity: 0.65,
+      cursor: "not-allowed",
+    },
     cards: {
       display: "grid",
       gridTemplateColumns: "repeat(auto-fit, minmax(160px, 1fr))",
@@ -603,6 +893,73 @@ function Dashboard() {
       border: "1px solid var(--border)",
       textAlign: "center",
       color: "var(--text-primary)",
+    },
+    cardTrend: {
+      display: "inline-flex",
+      alignItems: "center",
+      justifyContent: "center",
+      marginTop: "10px",
+      padding: "5px 8px",
+      borderRadius: "999px",
+      fontSize: "12px",
+      fontWeight: "700",
+    },
+    cardHint: {
+      margin: "8px 0 0",
+      color: "var(--text-secondary)",
+      fontSize: "12px",
+      lineHeight: "1.35",
+    },
+    headerRow: {
+      display: "flex",
+      justifyContent: "space-between",
+      alignItems: "center",
+      gap: "16px",
+      flexWrap: "wrap",
+    },
+    headerMeta: {
+      margin: "6px 0 0",
+      color: "var(--text-secondary)",
+      fontSize: "13px",
+    },
+    refreshButton: {
+      border: "none",
+      padding: "11px 15px",
+      borderRadius: "9px",
+      background: "var(--accent)",
+      color: "#fff",
+      cursor: "pointer",
+      fontWeight: "800",
+    },
+    setupGrid: {
+      display: "grid",
+      gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))",
+      gap: "14px",
+    },
+    setupCard: {
+      background: "var(--bg-primary)",
+      border: "1px solid var(--border)",
+      borderRadius: "12px",
+      padding: "16px",
+    },
+    setupLabel: {
+      margin: "0 0 10px",
+      color: "var(--text-secondary)",
+      fontSize: "13px",
+      fontWeight: "700",
+    },
+    setupStatus: {
+      display: "inline-flex",
+      padding: "7px 10px",
+      borderRadius: "999px",
+      fontSize: "13px",
+      fontWeight: "800",
+    },
+    setupDescription: {
+      margin: "10px 0 0",
+      color: "var(--text-secondary)",
+      fontSize: "13px",
+      lineHeight: "1.45",
     },
     graphHeader: {
       display: "flex",
@@ -643,23 +1000,49 @@ function Dashboard() {
       borderRadius: "8px",
     },
     emptyText: { color: "var(--text-secondary)", fontSize: "14px" },
-    scoreGrid: {
+    quickWinGrid: {
       display: "grid",
-      gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))",
-      gap: "16px",
-      marginTop: "20px",
+      gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))",
+      gap: "14px",
+      marginBottom: "18px",
     },
-    scoreCard: {
-      background: "var(--bg-secondary)",
+    quickWinCard: {
+      background: "var(--bg-primary)",
       border: "1px solid var(--border)",
       borderRadius: "12px",
-      padding: "18px",
+      padding: "15px",
     },
-    scoreValue: {
-      fontSize: "28px",
-      fontWeight: "bold",
-      color: "var(--accent)",
-      marginTop: "8px",
+    quickWinKeyword: {
+      margin: "10px 0 8px",
+      color: "var(--text-primary)",
+      fontSize: "15px",
+      lineHeight: "1.35",
+    },
+    quickWinAction: {
+      margin: 0,
+      color: "var(--text-secondary)",
+      fontSize: "13px",
+      lineHeight: "1.45",
+    },
+    quickWinStats: {
+      display: "flex",
+      gap: "8px",
+      flexWrap: "wrap",
+      marginTop: "10px",
+    },
+    quickWinStat: {
+      padding: "5px 8px",
+      borderRadius: "7px",
+      background: "var(--bg-secondary)",
+      color: "var(--text-secondary)",
+      fontSize: "12px",
+      fontWeight: "700",
+    },
+    sectionIntro: {
+      margin: "0 0 14px",
+      color: "var(--text-secondary)",
+      fontSize: "14px",
+      lineHeight: "1.5",
     },
     infoBanner: {
       background: "#fef3c7",
@@ -671,25 +1054,164 @@ function Dashboard() {
       fontSize: "14px",
       lineHeight: "1.5",
     },
+    priorityHeader: {
+      display: "flex",
+      justifyContent: "space-between",
+      alignItems: "center",
+      gap: "16px",
+      flexWrap: "wrap",
+      marginBottom: "16px",
+    },
+    prioritySubtitle: {
+      margin: "6px 0 0",
+      color: "var(--text-secondary)",
+      fontSize: "14px",
+      lineHeight: "1.5",
+    },
+    priorityGrid: {
+      display: "grid",
+      gridTemplateColumns: "repeat(auto-fit, minmax(240px, 1fr))",
+      gap: "14px",
+    },
+    priorityCard: {
+      background: "var(--bg-primary)",
+      border: "1px solid var(--border)",
+      borderRadius: "12px",
+      padding: "16px",
+      minHeight: "150px",
+      display: "flex",
+      flexDirection: "column",
+      gap: "10px",
+    },
+    priorityMetaRow: {
+      display: "flex",
+      alignItems: "center",
+      justifyContent: "space-between",
+      gap: "8px",
+      flexWrap: "wrap",
+    },
+    priorityBadge: {
+      display: "inline-flex",
+      alignItems: "center",
+      padding: "6px 9px",
+      borderRadius: "999px",
+      fontSize: "12px",
+      fontWeight: "700",
+    },
+    prioritySource: {
+      color: "var(--text-secondary)",
+      fontSize: "12px",
+      fontWeight: "700",
+    },
+    priorityTitle: {
+      margin: 0,
+      color: "var(--text-primary)",
+      fontSize: "16px",
+      lineHeight: "1.35",
+    },
+    priorityDescription: {
+      margin: 0,
+      color: "var(--text-secondary)",
+      fontSize: "14px",
+      lineHeight: "1.55",
+    },
+    priorityLink: {
+      display: "inline-flex",
+      alignItems: "center",
+      justifyContent: "center",
+      padding: "10px 14px",
+      borderRadius: "8px",
+      background: "var(--accent)",
+      color: "#fff",
+      textDecoration: "none",
+      fontWeight: "700",
+      fontSize: "14px",
+    },
   };
 
   return (
     <div style={theme.page}>
       <div style={theme.container}>
         <div style={theme.dashboardCard}>
-          <h2 style={{ color: "var(--text-primary)" }}>
-            Dashboard SEO<span style={{ color: "var(--accent)" }}>mind</span>
-          </h2>
-          <div style={theme.rowButtons}>
-            <button
-              style={theme.secondaryButton}
-              onClick={handleGoogleConnect}
-            >
-              Connecter Google
-            </button>
-            <button style={theme.secondaryButton} onClick={fetchProperties}>
-              Charger propriétés
-            </button>
+          <div style={styles.priorityHeader}>
+            <div>
+              <h3 style={{ color: "var(--text-primary)", margin: 0 }}>
+                État de configuration
+              </h3>
+              <p style={styles.prioritySubtitle}>
+                Vérifiez rapidement si le dashboard utilise vos données réelles.
+              </p>
+            </div>
+            {googleConnected === false && (
+              <button style={styles.refreshButton} onClick={connectGoogle}>
+                Connecter Google
+              </button>
+            )}
+          </div>
+
+          <div style={styles.setupGrid}>
+            {[
+              {
+                label: "Compte Google",
+                ok: googleConnected === true,
+                pending: googleConnected === null,
+                status:
+                  googleConnected === null
+                    ? "Vérification..."
+                    : googleConnected
+                    ? "Connecté"
+                    : "Non connecté",
+                description:
+                  "Nécessaire pour charger Analytics et Search Console.",
+              },
+              {
+                label: "Propriétés Analytics",
+                ok: properties.length > 0,
+                pending: googleConnected === null,
+                status:
+                  properties.length > 0
+                    ? `${properties.length} propriété(s)`
+                    : "Aucune propriété",
+                description:
+                  "Une propriété GA doit être associée au site sélectionné.",
+              },
+              {
+                label: "Site actif",
+                ok: Boolean(currentWebsiteId),
+                status: activeSite?.nom_site || "Aucun site sélectionné",
+                description:
+                  "Sélectionnez un site pour afficher les métriques et actions.",
+              },
+              {
+                label: "Search Console",
+                ok: seoData.length > 0 && !hasSimulatedSeoData,
+                pending: seoData.length === 0,
+                status:
+                  seoData.length === 0
+                    ? "Aucune donnée"
+                    : hasSimulatedSeoData
+                    ? "Données simulées"
+                    : "Données réelles",
+                description:
+                  "Les clics, impressions, CTR et positions viennent de Search Console quand disponible.",
+              },
+            ].map((item) => {
+              const statusStyle = item.pending
+                ? { color: "#92400e", background: "#fef3c7" }
+                : item.ok
+                ? { color: "#065f46", background: "#d1fae5" }
+                : { color: "#b91c1c", background: "#fee2e2" };
+
+              return (
+                <div key={item.label} style={styles.setupCard}>
+                  <p style={styles.setupLabel}>{item.label}</p>
+                  <span style={{ ...styles.setupStatus, ...statusStyle }}>
+                    {item.status}
+                  </span>
+                  <p style={styles.setupDescription}>{item.description}</p>
+                </div>
+              );
+            })}
           </div>
         </div>
 
@@ -766,15 +1288,98 @@ function Dashboard() {
           ))}
         </div>
 
+        <div style={theme.dashboardCard}>
+          <div style={styles.priorityHeader}>
+            <div>
+              <h3 style={{ color: "var(--text-primary)", margin: 0 }}>
+                Actions prioritaires
+              </h3>
+              <p style={styles.prioritySubtitle}>
+                Les prochaines actions calculées depuis votre score, Analytics
+                et Search Console.
+              </p>
+            </div>
+
+            {currentWebsiteId && (
+              <Link to="/ai-recommendations" style={styles.priorityLink}>
+                Voir recommandations IA
+              </Link>
+            )}
+          </div>
+
+          {visiblePriorityActions.length === 0 && (
+            <p style={styles.emptyText}>
+              Aucune action prioritaire détectée pour le moment. Sélectionnez un
+              site ou chargez vos données Google pour obtenir des suggestions.
+            </p>
+          )}
+
+          {visiblePriorityActions.length > 0 && (
+            <div style={styles.priorityGrid}>
+              {visiblePriorityActions.map((action) => {
+                const badge =
+                  priorityBadgeConfig[action.priority] ||
+                  priorityBadgeConfig.medium;
+
+                return (
+                  <div key={action.title} style={styles.priorityCard}>
+                    <div style={styles.priorityMetaRow}>
+                      <span
+                        style={{
+                          ...styles.priorityBadge,
+                          color: badge.color,
+                          background: badge.bg,
+                        }}
+                      >
+                        {badge.label}
+                      </span>
+                      <span style={styles.prioritySource}>{action.source}</span>
+                    </div>
+                    <h4 style={styles.priorityTitle}>{action.title}</h4>
+                    <p style={styles.priorityDescription}>
+                      {action.description}
+                    </p>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+
         <div style={styles.exportButtons}>
-          <button style={styles.exportBtnSEO} onClick={exportSEOCSV}>
-            Exporter SEO (CSV)
+          <button
+            style={{
+              ...styles.exportBtnSEO,
+              ...(exportingType ? styles.disabledButton : {}),
+            }}
+            onClick={exportSEOCSV}
+            disabled={Boolean(exportingType)}
+          >
+            {exportingType === "seo" ? "Export SEO..." : "Exporter SEO (CSV)"}
           </button>
-          <button style={styles.exportBtnAnalytics} onClick={exportAnalyticsCSV}>
-            Exporter Analytics (CSV)
+          <button
+            style={{
+              ...styles.exportBtnAnalytics,
+              ...(exportingType ? styles.disabledButton : {}),
+            }}
+            onClick={exportAnalyticsCSV}
+            disabled={Boolean(exportingType)}
+          >
+            {exportingType === "analytics"
+              ? "Export Analytics..."
+              : "Exporter Analytics (CSV)"}
           </button>
-          <button style={styles.exportBtnPDF} onClick={exportFullPDF}>
-            Exporter Rapport complet (PDF)
+          <button
+            style={{
+              ...styles.exportBtnPDF,
+              ...(exportingType ? styles.disabledButton : {}),
+            }}
+            onClick={exportFullPDF}
+            disabled={Boolean(exportingType)}
+          >
+            {exportingType === "pdf"
+              ? "Export PDF..."
+              : "Exporter Rapport complet (PDF)"}
           </button>
         </div>
 
@@ -785,15 +1390,45 @@ function Dashboard() {
 
         <div style={styles.cards}>
           {[
-            { label: "Utilisateurs", value: totalUsers },
-            { label: "Sessions", value: totalSessions },
-            { label: "Pages vues", value: totalViews },
+            {
+              label: "Utilisateurs",
+              value: totalUsers,
+              trend: usersTrend,
+              hint: "Visiteurs actifs mesurés par Google Analytics.",
+            },
+            {
+              label: "Sessions",
+              value: totalSessions,
+              trend: sessionsTrend,
+              hint: "Visites ouvertes sur le site pendant la période.",
+            },
+            {
+              label: "Pages vues",
+              value: totalViews,
+              trend: viewsTrend,
+              hint: "Nombre total de pages consultées.",
+            },
             {
               label: "Taux de rebond",
               value: avgBounceRate !== null ? `${avgBounceRate.toFixed(1)}%` : "N/A",
+              trend: null,
+              hint: "Part des sessions avec peu ou pas d'interaction.",
             },
-            { label: "Trafic organique", value: organicUsers },
-          ].map(({ label, value }) => (
+            {
+              label: "Trafic organique",
+              value: organicUsers,
+              trend: null,
+              hint: "Utilisateurs provenant de la recherche naturelle.",
+            },
+          ].map(({ label, value, trend, hint }) => {
+            const trendColor =
+              trend === null
+                ? null
+                : trend >= 0
+                ? { color: "#065f46", background: "#d1fae5" }
+                : { color: "#b91c1c", background: "#fee2e2" };
+
+            return (
             <div key={label} style={styles.cardStat}>
               <h4
                 style={{
@@ -807,47 +1442,16 @@ function Dashboard() {
               <p style={{ margin: 0, fontSize: "22px", fontWeight: "bold" }}>
                 {value}
               </p>
+              <p style={styles.cardHint}>{hint}</p>
+              {trend !== null && (
+                <span style={{ ...styles.cardTrend, ...trendColor }}>
+                  {trend >= 0 ? "+" : ""}
+                  {trend.toFixed(1)}% vs début période
+                </span>
+              )}
             </div>
-          ))}
-        </div>
-
-        <div style={theme.dashboardCard}>
-          <h3 style={{ color: "var(--text-primary)", marginTop: 0 }}>
-            Score SEO global
-          </h3>
-
-          {loadingSeoScore && (
-            <p style={styles.emptyText}>Calcul du score SEO...</p>
-          )}
-
-          {!loadingSeoScore && !seoScore && (
-            <p style={styles.emptyText}>Aucun score disponible.</p>
-          )}
-
-          {!loadingSeoScore && seoScore && (
-            <div style={styles.scoreGrid}>
-              <div style={styles.scoreCard}>
-                <div style={{ color: "var(--text-secondary)" }}>Score global</div>
-                <div style={styles.scoreValue}>{seoScore.score_global}/100</div>
-              </div>
-              <div style={styles.scoreCard}>
-                <div style={{ color: "var(--text-secondary)" }}>Technique</div>
-                <div style={styles.scoreValue}>{seoScore.score_technique}/100</div>
-              </div>
-              <div style={styles.scoreCard}>
-                <div style={{ color: "var(--text-secondary)" }}>Contenu</div>
-                <div style={styles.scoreValue}>{seoScore.score_contenu}/100</div>
-              </div>
-              <div style={styles.scoreCard}>
-                <div style={{ color: "var(--text-secondary)" }}>Visibilité</div>
-                <div style={styles.scoreValue}>{seoScore.score_visibilite}/100</div>
-              </div>
-              <div style={styles.scoreCard}>
-                <div style={{ color: "var(--text-secondary)" }}>Trafic</div>
-                <div style={styles.scoreValue}>{seoScore.score_trafic}/100</div>
-              </div>
-            </div>
-          )}
+            );
+          })}
         </div>
 
         <div style={theme.dashboardCard}>
@@ -1154,39 +1758,84 @@ function Dashboard() {
           )}
 
           {!loading && seoData.length > 0 && (
-            <table style={styles.table}>
-              <colgroup>
-                <col style={{ width: "40%" }} />
-                <col style={{ width: "15%" }} />
-                <col style={{ width: "15%" }} />
-                <col style={{ width: "15%" }} />
-                <col style={{ width: "15%" }} />
-              </colgroup>
-              <thead>
-                <tr>
-                  {["Mot-clé", "Clics", "Impressions", "CTR", "Position"].map((h) => (
-                    <th key={h} style={styles.th}>
-                      {h}
-                    </th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody>
-                {seoData.map((row, i) => (
-                  <tr key={i}>
-                    <td style={styles.td}>{row.keyword}</td>
-                    <td style={styles.td}>{row.clicks}</td>
-                    <td style={styles.td}>{row.impressions}</td>
-                    <td style={styles.td}>{(row.ctr * 100).toFixed(2)}%</td>
-                    <td style={styles.td}>
-                      {typeof row.position === "number"
-                        ? row.position.toFixed(2)
-                        : Number(row.position).toFixed(2)}
-                    </td>
+            <>
+              {seoQuickWins.length > 0 && (
+                <>
+                  <p style={styles.sectionIntro}>
+                    Requêtes à traiter en priorité selon les impressions, le CTR
+                    et la position moyenne.
+                  </p>
+                  <div style={styles.quickWinGrid}>
+                    {seoQuickWins.map((item) => {
+                      const badge =
+                        priorityBadgeConfig[item.priority] ||
+                        priorityBadgeConfig.medium;
+
+                      return (
+                        <div key={`${item.keyword}-${item.type}`} style={styles.quickWinCard}>
+                          <span
+                            style={{
+                              ...styles.priorityBadge,
+                              color: badge.color,
+                              background: badge.bg,
+                            }}
+                          >
+                            {item.type}
+                          </span>
+                          <h4 style={styles.quickWinKeyword}>{item.keyword}</h4>
+                          <p style={styles.quickWinAction}>{item.action}</p>
+                          <div style={styles.quickWinStats}>
+                            <span style={styles.quickWinStat}>
+                              {item.impressions} impressions
+                            </span>
+                            <span style={styles.quickWinStat}>
+                              {(item.ctr * 100).toFixed(1)}% CTR
+                            </span>
+                            <span style={styles.quickWinStat}>
+                              Pos. {item.position.toFixed(1)}
+                            </span>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </>
+              )}
+
+              <table style={styles.table}>
+                <colgroup>
+                  <col style={{ width: "40%" }} />
+                  <col style={{ width: "15%" }} />
+                  <col style={{ width: "15%" }} />
+                  <col style={{ width: "15%" }} />
+                  <col style={{ width: "15%" }} />
+                </colgroup>
+                <thead>
+                  <tr>
+                    {["Mot-clé", "Clics", "Impressions", "CTR", "Position"].map((h) => (
+                      <th key={h} style={styles.th}>
+                        {h}
+                      </th>
+                    ))}
                   </tr>
-                ))}
-              </tbody>
-            </table>
+                </thead>
+                <tbody>
+                  {seoData.map((row, i) => (
+                    <tr key={i}>
+                      <td style={styles.td}>{row.keyword}</td>
+                      <td style={styles.td}>{row.clicks}</td>
+                      <td style={styles.td}>{row.impressions}</td>
+                      <td style={styles.td}>{(row.ctr * 100).toFixed(2)}%</td>
+                      <td style={styles.td}>
+                        {typeof row.position === "number"
+                          ? row.position.toFixed(2)
+                          : Number(row.position).toFixed(2)}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </>
           )}
         </div>
       </div>

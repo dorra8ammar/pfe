@@ -5,6 +5,7 @@ from .views import (
     WebsiteListView,
     WebsiteDeleteView,
     google_analytics_login,
+    google_analytics_status,
     google_analytics_callback,
     list_ga_properties,
     get_ga_data,
@@ -33,7 +34,9 @@ from .views_github import (
     github_callback,
     github_repos,
     github_branches,
+    github_candidate_files,
     github_get_file,
+    github_preview_fix,
     github_create_branch_and_pr,
 )
 
@@ -44,6 +47,7 @@ urlpatterns = [
     path("delete-site/<int:pk>/", WebsiteDeleteView.as_view()),
 
     path("google-analytics/login/", google_analytics_login),
+    path("google-analytics/status/", google_analytics_status),
     path("google-analytics/callback/", google_analytics_callback),
     path("google-analytics/properties/", list_ga_properties),
     path("google-analytics/data/<str:property_id>/", get_ga_data),
@@ -73,6 +77,8 @@ urlpatterns = [
     path("github/callback/", github_callback),
     path("github/repos/", github_repos),
     path("github/branches/<str:owner>/<str:repo>/", github_branches),
+    path("github/candidate-files/<str:owner>/<str:repo>/", github_candidate_files),
     path("github/file/", github_get_file),
+    path("github/preview-fix/", github_preview_fix),
     path("github/create-branch-pr/", github_create_branch_and_pr),
 ]

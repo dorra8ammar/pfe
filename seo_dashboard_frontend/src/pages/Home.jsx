@@ -6,10 +6,9 @@ import { useRef, useEffect } from "react";
 const NAV_LINKS = ["Fonctionnalités", "Solutions", "Tarifs", "Ressources"];
 
 const STATS = [
-  { num: "10M+", label: "Mots-clés suivis" },
-  { num: "800K", label: "Utilisateurs actifs" },
-  { num: "190+", label: "Pays couverts" },
-  { num: "99.9%", label: "Disponibilité" },
+  { title: "Analyse centralisée", label: "Un espace unique pour lire les signaux SEO essentiels." },
+  { title: "Recommandations IA", label: "Des pistes d'amélioration formulées de façon claire." },
+  { title: "Suivi évolutif", label: "Une base prête à accueillir vos données réelles." },
 ];
 
 const FEATURES = [
@@ -150,7 +149,7 @@ function HeroAnimation() {
       ctx.beginPath(); ctx.arc(cx, cy, r, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * 0.74 * progress); ctx.stroke();
       ctx.fillStyle = "#c4b5fd"; ctx.font = "500 13px sans-serif";
       ctx.textAlign = "center"; ctx.textBaseline = "middle";
-      ctx.fillText(Math.round(74 * progress) + "%", cx, cy);
+      ctx.fillText("SEO", cx, cy);
     }
 
     function drawPulse() {
@@ -191,22 +190,19 @@ function HeroAnimation() {
           Outil SEO intelligent avec IA pour analyser et optimiser votre site web
         </h1>
         <p style={{ fontSize:14, color:"#94a3b8", letterSpacing:"0.04em", margin:0, maxWidth:680, textAlign:"center", lineHeight:1.6 }}>
-          Analyse automatique du trafic, des mots-clés et génération de recommandations SEO avec intelligence artificielle.
+          Centralisez vos analyses, identifiez les priorités et préparez des améliorations SEO avec l'aide de l'intelligence artificielle.
         </p>
         <div style={{ display:"flex", gap:12, marginTop:16, pointerEvents:"all" }}>
-          <Link to="/register" style={{ padding:"12px 24px", borderRadius:8, fontSize:14, fontWeight:500, backgroundColor:"var(--accent)", color:"#fff", border:"none", cursor:"pointer", textDecoration:"none" }}>
-            Commencer gratuitement
-          </Link>
           <Link to="/demo" style={{ padding:"12px 24px", borderRadius:8, fontSize:14, fontWeight:500, backgroundColor:"transparent", color:"#c4b5fd", border:"1px solid rgba(99,102,241,0.4)", cursor:"pointer", textDecoration:"none" }}>
             Voir une démo
           </Link>
         </div>
       </div>
       <div style={{ position:"absolute", bottom:28, left:0, right:0, display:"flex", justifyContent:"center", gap:48, zIndex:2 }}>
-        {[["10M+","Mots-clés"],["800K","Utilisateurs"],["190+","Pays"]].map(([v,l]) => (
-          <div key={l} style={{ textAlign:"center" }}>
-            <div style={{ fontSize:22, fontWeight:500, color:"#c4b5fd" }}>{v}</div>
-            <div style={{ fontSize:11, color:"#94a3b8", marginTop:2, letterSpacing:"0.06em" }}>{l}</div>
+        {["Audit SEO", "Recommandations IA", "Suivi continu"].map((label) => (
+          <div key={label} style={{ textAlign:"center" }}>
+            <div style={{ fontSize:14, fontWeight:600, color:"#c4b5fd", letterSpacing:"0.05em" }}>{label}</div>
+            <div style={{ fontSize:11, color:"#94a3b8", marginTop:2, letterSpacing:"0.06em" }}>Disponible dans le dashboard</div>
           </div>
         ))}
       </div>
@@ -218,10 +214,10 @@ function HeroAnimation() {
 
 function Stats() {
   return (
-    <div style={{ display:"grid", gridTemplateColumns:"repeat(4,1fr)", borderTop:"1px solid var(--border)", borderBottom:"1px solid var(--border)" }}>
+    <div style={{ display:"grid", gridTemplateColumns:"repeat(3,1fr)", borderTop:"1px solid var(--border)", borderBottom:"1px solid var(--border)" }}>
       {STATS.map((s, i) => (
-        <div key={s.label} style={{ padding:"32px 24px", textAlign:"center", borderRight: i < 3 ? "1px solid var(--border)" : "none" }}>
-          <div style={{ fontSize:32, fontWeight:600, color:"var(--accent)" }}>{s.num}</div>
+        <div key={s.label} style={{ padding:"32px 24px", textAlign:"center", borderRight: i < STATS.length - 1 ? "1px solid var(--border)" : "none" }}>
+          <div style={{ fontSize:20, fontWeight:700, color:"var(--accent)" }}>{s.title}</div>
           <div style={{ fontSize:14, color:"var(--text-secondary)", marginTop:4 }}>{s.label}</div>
         </div>
       ))}
@@ -238,7 +234,7 @@ function Features() {
         <p style={{ fontSize:12, fontWeight:600, color:"var(--accent)", textTransform:"uppercase", letterSpacing:"0.08em", marginBottom:10 }}>Fonctionnalités</p>
         <h2 style={{ fontSize:32, fontWeight:600, marginBottom:12, color:"var(--text-primary)" }}>Tout ce dont vous avez besoin</h2>
         <p style={{ fontSize:16, color:"var(--text-secondary)", maxWidth:500, marginBottom:40, lineHeight:1.6 }}>
-          Des outils puissants pour analyser, optimiser et dominer votre marché digital.
+          Des outils pour comprendre votre site, prioriser les corrections et améliorer progressivement votre présence en ligne.
         </p>
         <div style={{ display:"grid", gridTemplateColumns:"repeat(3,1fr)", gap:20 }}>
           {FEATURES.map(f => (
@@ -261,16 +257,13 @@ function Features() {
 function CTA() {
   return (
     <section style={{ padding:"64px 48px", textAlign:"center", backgroundColor:"var(--bg-secondary)", borderTop:"1px solid var(--border)" }}>
-      <h2 style={{ fontSize:36, fontWeight:600, marginBottom:16, color:"var(--text-primary)" }}>Prêt à passer au niveau supérieur ?</h2>
+      <h2 style={{ fontSize:36, fontWeight:600, marginBottom:16, color:"var(--text-primary)" }}>Prêt à structurer votre SEO ?</h2>
       <p style={{ fontSize:16, color:"var(--text-secondary)", marginBottom:32 }}>
-        Rejoignez des milliers d'équipes qui utilisent SeoMind pour dominer leur marché.
+        Lancez un espace de travail simple pour connecter vos données, lire les recommandations et suivre vos corrections.
       </p>
       <div style={{ display:"flex", gap:12, justifyContent:"center" }}>
         <Link to="/register" style={{ padding:"14px 28px", borderRadius:8, fontSize:16, fontWeight:500, backgroundColor:"var(--accent)", color:"#fff", border:"none", cursor:"pointer", textDecoration:"none" }}>
-          Démarrer l'essai gratuit
-        </Link>
-        <Link to="/contact" style={{ padding:"14px 28px", borderRadius:8, fontSize:16, fontWeight:500, backgroundColor:"transparent", border:"1px solid var(--border)", color:"var(--text-primary)", cursor:"pointer", textDecoration:"none" }}>
-          Contacter les ventes
+          Démarrer l'essai 
         </Link>
       </div>
     </section>
@@ -282,7 +275,7 @@ function CTA() {
 function Footer() {
   return (
     <footer style={{ padding:"24px 48px", display:"flex", justifyContent:"space-between", alignItems:"center", borderTop:"1px solid var(--border)", fontSize:13, color:"var(--text-secondary)" }}>
-      <span>© 2026 SeoMind. Tous droits réservés.</span>
+      <span>© SeoMind. Tous droits réservés.</span>
       <div style={{ display:"flex", gap:20 }}>
         {["Confidentialité","CGU","Contact"].map(l => (
           <a key={l} href="#" style={{ color:"var(--text-secondary)", textDecoration:"none" }}>{l}</a>

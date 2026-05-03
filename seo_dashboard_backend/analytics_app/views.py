@@ -26,7 +26,7 @@ from google.auth.transport.requests import Request as GoogleRequest
 from .models import Website, Analysis
 from .serializers import WebsiteSerializer
 from accounts.models import GoogleAnalyticsToken
-from .smart_seo_agent import get_smart_seo_recommendations
+from .smart_seo_agent import SmartSEOAgent, get_smart_seo_recommendations
 from .nlp_analyzer import SemanticAnalyzer
 from .ga_utils import fetch_top_pages, fetch_organic_traffic, fetch_traffic_trend
 from .export_utils import (
@@ -38,8 +38,14 @@ from .export_utils import (
 oauth_states = {}
 
 GOOGLE_ANALYTICS_SCOPE = "https://www.googleapis.com/auth/analytics.readonly"
+GOOGLE_ANALYTICS_ADMIN_SCOPE = "https://www.googleapis.com/auth/analytics.manage.users.readonly"
 GOOGLE_SEARCH_CONSOLE_SCOPE = "https://www.googleapis.com/auth/webmasters.readonly"
-GOOGLE_SCOPES = [GOOGLE_ANALYTICS_SCOPE, GOOGLE_SEARCH_CONSOLE_SCOPE]
+
+GOOGLE_SCOPES = [
+    GOOGLE_ANALYTICS_SCOPE,
+    GOOGLE_ANALYTICS_ADMIN_SCOPE,
+    GOOGLE_SEARCH_CONSOLE_SCOPE,
+]
 GOOGLE_TOKEN_URI = "https://oauth2.googleapis.com/token"
 
 PRIORITY_ORDER = {"high": 0, "medium": 1, "low": 2}
@@ -290,11 +296,32 @@ def random_choice_variant(variants):
     return random.choice(variants) if variants else ""
 
 
+def build_correction_payload(correction_type, needs_fix, variants, message):
+    clean_variants = []
+    for variant in variants or []:
+        if variant and variant not in clean_variants:
+            clean_variants.append(variant)
+
+    shuffled_variants = clean_variants[:]
+    random.shuffle(shuffled_variants)
+
+    return {
+        "type": correction_type,
+        "needs_fix": needs_fix,
+        "code": shuffled_variants[0] if needs_fix and shuffled_variants else "",
+        "variants": shuffled_variants if needs_fix else [],
+        "message": message,
+    }
+
+
 def generate_title_variants(site_name: str, business_label: str):
     return [
         f"<title>{site_name} | {business_label}</title>",
         f"<title>{site_name} - Coaching, fitness et musculation en Tunisie</title>",
         f"<title>{site_name} | Fitness, bien-être et musculation à Sousse</title>",
+        f"<title>{site_name} | Coaching sportif, fitness et bien-être</title>",
+        f"<title>{site_name} - Salle de sport, coaching et programmes fitness</title>",
+        f"<title>{site_name} | Atteignez vos objectifs fitness en Tunisie</title>",
     ]
 
 
@@ -303,6 +330,9 @@ def generate_meta_variants(site_name: str):
         f'<meta name="description" content="Découvrez {site_name}, une salle de sport moderne en Tunisie. Coaching, fitness, musculation et bien-être.">',
         f'<meta name="description" content="{site_name} vous accompagne dans vos objectifs fitness, musculation et bien-être en Tunisie.">',
         f'<meta name="description" content="Rejoignez {site_name} pour profiter d’un espace fitness moderne, d’un coaching personnalisé et d’un cadre motivant.">',
+        f'<meta name="description" content="{site_name} propose coaching sportif, programmes fitness et accompagnement personnalisé pour progresser durablement.">',
+        f'<meta name="description" content="Améliorez votre forme avec {site_name} : musculation, fitness, coaching et conseils adaptés à vos objectifs.">',
+        f'<meta name="description" content="{site_name} vous accueille dans un espace dédié au fitness, au bien-être et à la performance sportive.">',
     ]
 
 
@@ -311,6 +341,9 @@ def generate_h1_variants(site_name: str):
         f"<h1>{site_name} – Votre salle de sport premium en Tunisie</h1>",
         f"<h1>{site_name} – Fitness, musculation et coaching personnalisé</h1>",
         f"<h1>Bienvenue chez {site_name}, votre espace fitness à Sousse</h1>",
+        f"<h1>{site_name}, coaching sportif et fitness pour tous les niveaux</h1>",
+        f"<h1>Atteignez vos objectifs forme avec {site_name}</h1>",
+        f"<h1>{site_name}, votre partenaire fitness et bien-être</h1>",
     ]
 
 
@@ -319,6 +352,9 @@ def generate_image_variants(site_name: str):
         f'<img src="image.jpg" alt="{site_name} - Salle de sport moderne en Tunisie">',
         f'<img src="image.jpg" alt="{site_name} - Espace fitness et musculation à Sousse">',
         f'<img src="image.jpg" alt="{site_name} - Coaching sportif et bien-être en Tunisie">',
+        f'<img src="image.jpg" alt="{site_name} - Entraînement fitness avec coach sportif">',
+        f'<img src="image.jpg" alt="{site_name} - Équipements de musculation et espace cardio">',
+        f'<img src="image.jpg" alt="{site_name} - Programme sportif personnalisé">',
     ]
 
 
@@ -339,6 +375,22 @@ def generate_content_snippets(site_name: str, terms: list[str]):
             f"  <p>Notre salle accompagne les débutants et les sportifs confirmés grâce à des programmes adaptés, "
             f"un suivi professionnel et des espaces conçus pour le confort et la performance.</p>\n"
             f"  <p>Ajoutez des expressions liées à : {related} pour renforcer la pertinence sémantique.</p>\n"
+            "</section>"
+        ),
+        (
+            "<section>\n"
+            f"  <h2>Des programmes fitness adaptes a vos objectifs</h2>\n"
+            f"  <p>{site_name} aide chaque visiteur a trouver un parcours clair : remise en forme, musculation, "
+            f"cardio, coaching sportif ou bien-etre. Cette section peut renforcer la confiance et la conversion.</p>\n"
+            f"  <p>Mots-cles a integrer naturellement : {related}.</p>\n"
+            "</section>"
+        ),
+        (
+            "<section>\n"
+            f"  <h2>Coaching, motivation et progression chez {site_name}</h2>\n"
+            f"  <p>Presentez vos coachs, vos equipements, vos horaires et les resultats que vos membres peuvent attendre. "
+            f"Un contenu plus precis aide Google et les visiteurs a comprendre votre valeur.</p>\n"
+            f"  <p>Themes SEO utiles : {related}.</p>\n"
             "</section>"
         ),
     ]
@@ -365,6 +417,21 @@ def generate_internal_links_snippets():
             "  </ul>\n"
             "</section>"
         ),
+        (
+            "<nav aria-label=\"Liens principaux\">\n"
+            '  <a href="/programmes">Programmes fitness</a>\n'
+            '  <a href="/coach">Nos coachs</a>\n'
+            '  <a href="/avis">Avis clients</a>\n'
+            '  <a href="/contact">Demander un essai</a>\n'
+            "</nav>"
+        ),
+        (
+            "<section>\n"
+            "  <h2>Liens utiles</h2>\n"
+            "  <p>Découvrez aussi nos <a href=\"/activites\">activités</a>, "
+            "nos <a href=\"/tarifs\">tarifs</a> et notre <a href=\"/coaching\">coaching personnalisé</a>.</p>\n"
+            "</section>"
+        ),
     ]
 
 
@@ -379,6 +446,16 @@ def generate_speed_snippets():
             "<!-- Conseils performance -->\n"
             "<!-- Compresser les images, réduire les scripts inutiles et activer le lazy loading -->"
         ),
+        (
+            "<!-- Optimisation images -->\n"
+            '<img src="/images/hero.webp" alt="Salle de sport" width="1200" height="700" loading="eager" fetchpriority="high">\n'
+            '<img src="/images/gallery.webp" alt="Espace fitness" width="800" height="500" loading="lazy">'
+        ),
+        (
+            "<!-- Optimisation CSS critique -->\n"
+            '<link rel="preload" href="/css/main.css" as="style">\n'
+            '<link rel="stylesheet" href="/css/main.css">'
+        ),
     ]
 
 
@@ -387,6 +464,8 @@ def generate_generic_variants(site_name: str):
         f"<!-- Optimisation recommandée pour {site_name} -->",
         f"<!-- Amélioration SEO suggérée pour {site_name} -->",
         f"<!-- Correction SEO proposée pour {site_name} -->",
+        f"<!-- Ajoutez une section claire qui explique l'offre principale de {site_name}. -->",
+        f"<!-- Renforcez le contenu SEO de {site_name} avec des mots-cles, des liens internes et un appel a l'action. -->",
     ]
 
 
@@ -418,30 +497,30 @@ def generate_simple_correction(title, description, site_url):
 
     # 🟢 TITRE
     if "titre" in title_lower or "title" in title_lower:
-        return {
-            "type": "title",
-            "needs_fix": True,
-            "code": random_choice_variant(generate_title_variants(site_name, business_label)),
-            "message": "Titre optimisé avec mots-clés SEO",
-        }
+        return build_correction_payload(
+            "title",
+            True,
+            generate_title_variants(site_name, business_label),
+            "Titre optimisé avec mots-clés SEO",
+        )
 
     # 🟢 META
     if "meta" in title_lower:
-        return {
-            "type": "meta",
-            "needs_fix": True,
-            "code": random_choice_variant(generate_meta_variants(site_name)),
-            "message": "Meta description optimisée SEO",
-        }
+        return build_correction_payload(
+            "meta",
+            True,
+            generate_meta_variants(site_name),
+            "Meta description optimisée SEO",
+        )
 
     # 🟢 H1
     if "h1" in title_lower:
-        return {
-            "type": "heading",
-            "needs_fix": True,
-            "code": random_choice_variant(generate_h1_variants(site_name)),
-            "message": "H1 optimisé",
-        }
+        return build_correction_payload(
+            "heading",
+            True,
+            generate_h1_variants(site_name),
+            "H1 optimisé",
+        )
 
     # 🟢 IMAGE
     if "image" in title_lower:
@@ -453,21 +532,21 @@ def generate_simple_correction(title, description, site_url):
                 "message": "Aucune correction nécessaire pour les images",
             }
 
-        return {
-            "type": "image",
-            "needs_fix": True,
-            "code": random_choice_variant(generate_image_variants(site_name)),
-            "message": "Ajout d’attribut alt SEO",
-        }
+        return build_correction_payload(
+            "image",
+            True,
+            generate_image_variants(site_name),
+            "Ajout d’attribut alt SEO",
+        )
 
     # 🟢 CONTENU / SÉMANTIQUE
     if "pertinence sémantique" in title_lower or "termes connexes" in description_lower:
-        return {
-            "type": "content",
-            "needs_fix": True,
-            "code": random_choice_variant(generate_content_snippets(site_name, terms)),
-            "message": "Ajoutez du contenu avec mots-clés liés",
-        }
+        return build_correction_payload(
+            "content",
+            True,
+            generate_content_snippets(site_name, terms),
+            "Ajoutez du contenu avec mots-clés liés",
+        )
 
     if "contenu" in title_lower:
         if "contenu riche" in description_lower:
@@ -478,12 +557,12 @@ def generate_simple_correction(title, description, site_url):
                 "message": "Aucune correction nécessaire pour le contenu",
             }
 
-        return {
-            "type": "content",
-            "needs_fix": True,
-            "code": random_choice_variant(generate_content_snippets(site_name, terms)),
-            "message": "Bloc de contenu recommandé",
-        }
+        return build_correction_payload(
+            "content",
+            True,
+            generate_content_snippets(site_name, terms),
+            "Bloc de contenu recommandé",
+        )
 
     # 🟢 LIENS
     if "liens internes" in title_lower:
@@ -495,12 +574,12 @@ def generate_simple_correction(title, description, site_url):
                 "message": "Maillage interne correct",
             }
 
-        return {
-            "type": "links",
-            "needs_fix": True,
-            "code": random_choice_variant(generate_internal_links_snippets()),
-            "message": "Ajoutez des liens internes",
-        }
+        return build_correction_payload(
+            "links",
+            True,
+            generate_internal_links_snippets(),
+            "Ajoutez des liens internes",
+        )
 
     # 🟢 PERFORMANCE (temps réponse)
     if "temps de réponse" in title_lower:
@@ -512,20 +591,20 @@ def generate_simple_correction(title, description, site_url):
                 "message": "Performance correcte",
             }
 
-        return {
-            "type": "performance",
-            "needs_fix": True,
-            "code": random_choice_variant(generate_speed_snippets()),
-            "message": "Optimisez la vitesse",
-        }
+        return build_correction_payload(
+            "performance",
+            True,
+            generate_speed_snippets(),
+            "Optimisez la vitesse",
+        )
 
     # 🔵 PAR DÉFAUT
-    return {
-        "type": "generic",
-        "needs_fix": True,
-        "code": random_choice_variant(generate_generic_variants(site_name)),
-        "message": "Suggestion SEO générée",
-    }
+    return build_correction_payload(
+        "generic",
+        True,
+        generate_generic_variants(site_name),
+        "Suggestion SEO générée",
+    )
 
 # =========================================================
 # WEBSITE
@@ -581,6 +660,7 @@ def auto_fix_recommendation(request, website_id):
         "message": correction["message"],
         "correction_type": correction["type"],
         "correction_code": correction["code"],
+        "correction_variants": correction.get("variants", []),
         "needs_fix": correction["needs_fix"],
         "suggestion": (
             ""
@@ -613,6 +693,17 @@ def google_analytics_login(request):
 
     auth_url = "https://accounts.google.com/o/oauth2/v2/auth?" + urlencode(params)
     return Response({"auth_url": auth_url})
+
+
+@api_view(["GET"])
+@permission_classes([IsAuthenticated])
+def google_analytics_status(request):
+    token_obj = get_token_object_for_user(request.user)
+
+    return Response({
+        "connected": bool(token_obj and token_obj.access_token),
+        "has_refresh_token": bool(token_obj and token_obj.refresh_token),
+    })
 
 
 @api_view(["GET"])
@@ -1319,7 +1410,11 @@ def get_seo_score(request, website_id):
         ).execute()
 
         for row in response.get("rows", []):
-            ga_data.append(int(row["metricValues"][0]["value"]))
+            ga_data.append({
+                "users": int(row["metricValues"][0]["value"]),
+                "sessions": int(row["metricValues"][1]["value"]),
+                "views": int(row["metricValues"][2]["value"]),
+            })
 
     except Exception as e:
         print("Erreur GA:", e)
@@ -1353,33 +1448,69 @@ def get_seo_score(request, website_id):
         print("Erreur GSC:", e)
         gsc_data = build_simulated_search_console_data(website.url)
 
-    trafic_score = min(sum(ga_data) / 1000, 100) if ga_data else 20
-    visibilite_score = min(len(gsc_data) * 5, 100)
-    technique_score = 70
-    contenu_score = 65
-
-    score_global = (
-        technique_score * 0.30 +
-        contenu_score * 0.30 +
-        visibilite_score * 0.25 +
-        trafic_score * 0.15
+    agent = SmartSEOAgent(
+        website.url,
+        ga_data=ga_data,
+        gsc_data=gsc_data,
+        top_pages_data=[],
+        fast_mode=True,
     )
+    content_analysis = agent.analyze_content_vector()
+    performance_analysis = agent.analyze_performance_stats()
+    seo_analysis = agent.analyze_seo_correlations()
+
+    _, soup = agent._fetch_page()
+    if soup:
+        agent.industry = agent.detect_industry(soup, soup.get_text())
+
+    agent.generate_scores(
+        content_analysis,
+        performance_analysis,
+        seo_analysis,
+        agent.industry,
+    )
+
+    tech_tags_score = (
+        content_analysis.get("has_canonical", 0) * 25 +
+        content_analysis.get("has_schema", 0) * 25 +
+        content_analysis.get("has_viewport", 0) * 25
+    )
+    load_time = content_analysis.get("load_time", 0)
+    load_score = 25 if load_time < 1 else (18 if load_time < 2 else (10 if load_time < 3 else 3))
+
+    score_global = round(agent.scores.get("global", 0), 2)
+    technique_score = round(min(100, tech_tags_score + load_score), 2)
+    contenu_score = round(agent.scores.get("content", 0), 2)
+    visibilite_score = round(agent.scores.get("seo", 0), 2)
+    trafic_score = round(agent.scores.get("performance", 0), 2)
+
+    total_users = performance_analysis.get("total_users", 0)
+    total_clicks = seo_analysis.get("total_clicks", 0)
+    total_impressions = seo_analysis.get("total_impressions", 0)
+    avg_ctr = seo_analysis.get("avg_ctr", 0)
+    avg_position = seo_analysis.get("avg_position", 0)
 
     Analysis.objects.create(
         website=website,
-        trafic=sum(ga_data) if ga_data else 0,
-        clics=sum([r.get("clicks", 0) for r in gsc_data]),
-        impressions=sum([r.get("impressions", 0) for r in gsc_data]),
-        ctr=0,
-        position=0,
+        trafic=total_users,
+        clics=total_clicks,
+        impressions=total_impressions,
+        ctr=avg_ctr,
+        position=avg_position,
+        score_technique=technique_score,
+        score_contenu=contenu_score,
+        score_visibilite=visibilite_score,
+        score_trafic=trafic_score,
+        score_global=score_global,
     )
 
     return Response({
-        "score_global": round(score_global, 2),
+        "score_global": score_global,
         "score_technique": technique_score,
         "score_contenu": contenu_score,
         "score_visibilite": visibilite_score,
         "score_trafic": trafic_score,
+        "score_source": "smart_seo_agent",
     })
 
 
@@ -1399,13 +1530,18 @@ def get_analysis_history(request, website_id):
 
     data = []
     for a in analyses:
-        estimated_score = min(100, round((a.trafic / 1000) * 15 + (a.impressions / 500) * 10, 2))
         data.append({
             "date": a.date_analyse,
-            "score_global": estimated_score,
+            "score_global": round(a.score_global, 2),
+            "score_technique": round(a.score_technique, 2),
+            "score_contenu": round(a.score_contenu, 2),
+            "score_visibilite": round(a.score_visibilite, 2),
+            "score_trafic": round(a.score_trafic, 2),
             "trafic": a.trafic,
             "clics": a.clics,
             "impressions": a.impressions,
+            "ctr": a.ctr,
+            "position": a.position,
         })
 
     return Response(data)
@@ -1553,3 +1689,4 @@ def get_seo_opportunities(request, website_id):
         "count": len(unique_opportunities),
         "opportunities": unique_opportunities
     })
+

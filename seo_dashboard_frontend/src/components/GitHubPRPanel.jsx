@@ -33,6 +33,7 @@ function GitHubPRPanel({ recommendation, generatedFix, needsFix }) {
     try {
       const data = await githubRepos();
       setRepos(data);
+      toast.success("Dépôts chargés");
     } catch (error) {
       console.error(error);
       toast.error("Impossible de charger les dépôts");
@@ -54,6 +55,7 @@ function GitHubPRPanel({ recommendation, generatedFix, needsFix }) {
     try {
       const data = await githubBranches(repo.owner, repo.name);
       setBranches(data);
+      toast.success("Branches chargées");
       const defaultBranch = data.find((b) => b.name === repo.default_branch);
       if (defaultBranch) {
         setSelectedBranch(defaultBranch.name);

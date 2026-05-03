@@ -1,6 +1,7 @@
 import { useEffect, useState, useCallback } from "react";
 import { useNavigate } from "react-router-dom";
 import api from "../services/api";
+import toast from "react-hot-toast";
 
 function AdminDashboard() {
   const [users, setUsers] = useState([]);
@@ -32,6 +33,7 @@ function AdminDashboard() {
       setUsers(res.data);
     } catch (error) {
       console.error(error);
+      toast.error("Impossible de charger les utilisateurs.");
     } finally {
       setLoading(false);
     }
@@ -45,12 +47,14 @@ function AdminDashboard() {
           headers: getAuthHeader(),
         });
         if (!res.data.is_superuser) {
+          toast.error("Accès réservé au super administrateur.");
           navigate("/dashboard");
           return;
         }
         await fetchUsers();
       } catch (error) {
         console.error(error);
+        toast.error("Session invalide ou accès refusé.");
         navigate("/");
       }
     };
@@ -66,9 +70,14 @@ function AdminDashboard() {
         { headers: getAuthHeader() }
       );
       await fetchUsers();
+      toast.success(
+        !currentStatus
+          ? "Utilisateur activé avec succès."
+          : "Utilisateur désactivé avec succès."
+      );
     } catch (error) {
       console.error(error);
-      alert("Erreur lors du changement de statut");
+      toast.error("Erreur lors du changement de statut.");
     } finally {
       setActionLoading(null);
     }
@@ -78,7 +87,7 @@ function AdminDashboard() {
     // Empêcher la suppression de son propre compte
     const me = await api.get("/auth/me/", { headers: getAuthHeader() });
     if (me.data.id === userId) {
-      alert("Vous ne pouvez pas supprimer votre propre compte.");
+      toast.error("Vous ne pouvez pas supprimer votre propre compte.");
       return;
     }
 
@@ -90,9 +99,10 @@ function AdminDashboard() {
         headers: getAuthHeader(),
       });
       await fetchUsers();
+      toast.success(`Utilisateur "${username}" supprimé.`);
     } catch (error) {
       console.error(error);
-      alert("Erreur lors de la suppression");
+      toast.error("Erreur lors de la suppression.");
     } finally {
       setActionLoading(null);
     }
@@ -102,7 +112,9 @@ function AdminDashboard() {
     setFormError("");
 
     if (!newUser.username || !newUser.email || !newUser.password) {
-      setFormError("Tous les champs sont requis");
+      const message = "Tous les champs sont requis.";
+      setFormError(message);
+      toast.error(message);
       return;
     }
 
@@ -114,9 +126,11 @@ function AdminDashboard() {
       setShowAddModal(false);
       setNewUser({ username: "", email: "", password: "", is_active: true });
       await fetchUsers();
+      toast.success("Utilisateur créé avec succès.");
     } catch (error) {
       console.error(error);
       setFormError(error.response?.data?.error || "Erreur lors de la création");
+      toast.error(error.response?.data?.error || "Erreur lors de la création.");
     } finally {
       setFormLoading(false);
     }

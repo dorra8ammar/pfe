@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useNavigate, Link } from "react-router-dom";
 import api from "../services/api";
+import toast from "react-hot-toast";
 
 function Login() {
   const [email, setEmail] = useState("");
@@ -43,12 +44,14 @@ function Login() {
 
       setEmail("");
       setPassword("");
+      toast.success("Connexion Google réussie");
       navigate("/dashboard");
     } catch (error) {
       console.error(error);
       const errorMsg =
         error.response?.data?.error || "Erreur lors de la connexion Google.";
       setErrorMessage(errorMsg);
+      toast.error(errorMsg);
       setTimeout(() => setErrorMessage(""), 3000);
     } finally {
       setIsLoading(false);
@@ -72,6 +75,7 @@ function Login() {
 
       setEmail("");
       setPassword("");
+      toast.success("Connexion réussie");
       navigate("/dashboard");
     } catch (error) {
       const errorMsg =
@@ -285,16 +289,16 @@ function Login() {
 
           <div style={styles.leftStats}>
             <div style={styles.statBox}>
-              <div style={styles.statNum}>10M+</div>
-              <div style={styles.statLabel}>Mots-clés suivis</div>
+              <div style={styles.statNum}>GA4</div>
+              <div style={styles.statLabel}>Analytics</div>
             </div>
             <div style={styles.statBox}>
-              <div style={styles.statNum}>800K</div>
-              <div style={styles.statLabel}>Utilisateurs</div>
+              <div style={styles.statNum}>GSC</div>
+              <div style={styles.statLabel}>Search Console</div>
             </div>
             <div style={styles.statBox}>
-              <div style={styles.statNum}>190+</div>
-              <div style={styles.statLabel}>Pays</div>
+              <div style={styles.statNum}>IA</div>
+              <div style={styles.statLabel}>Recommandations</div>
             </div>
           </div>
         </div>

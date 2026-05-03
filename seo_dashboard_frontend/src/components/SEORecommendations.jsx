@@ -8,6 +8,18 @@ const priorityConfig = {
   low: { label: "Priorité basse", color: "#059669", bg: "#d1fae5" },
 };
 
+const impactLabels = {
+  high: "Impact élevé",
+  medium: "Impact moyen",
+  low: "Impact faible",
+};
+
+const difficultyLabels = {
+  easy: "Facile",
+  medium: "Moyen",
+  hard: "Difficile",
+};
+
 const sortByPriority = (items) => {
   const order = { high: 0, medium: 1, low: 2 };
   return [...items].sort(
@@ -56,6 +68,44 @@ const isRealCode = (text) => {
   return true;
 };
 
+const isAutoFixEligible = (recommendation) => {
+  const category = recommendation.category;
+  const text = `${recommendation.title || ""} ${
+    recommendation.message || recommendation.description || ""
+  }`.toLowerCase();
+
+  if (["traffic", "seo", "global", "benchmark", "performance"].includes(category)) {
+    return false;
+  }
+
+  if (["title", "meta", "structure", "content", "semantic", "technical"].includes(category)) {
+    return true;
+  }
+
+  return [
+    "titre",
+    "title",
+    "meta",
+    "h1",
+    "image",
+    "contenu",
+    "liens internes",
+    "temps de réponse",
+    "pertinence sémantique",
+    "termes connexes",
+  ].some((keyword) => text.includes(keyword));
+};
+
+const hasUsefulGeneratedMessage = (message) => {
+  if (!message) return false;
+
+  const normalized = message.trim().toLowerCase();
+  return ![
+    "suggestion seo générée",
+    "cette recommandation nécessite une amélioration manuelle.",
+  ].includes(normalized);
+};
+
 function SEORecommendations({ websiteId, token }) {
   const initialCache = readAiPageCache();
   const initialRecommendations =
@@ -90,13 +140,24 @@ function SEORecommendations({ websiteId, token }) {
     );
 
     const generatedFix = res.data.correction_code || "";
+    const backendVariants = Array.isArray(res.data.correction_variants)
+      ? res.data.correction_variants
+      : [];
+    const generatedVariants = [generatedFix, ...backendVariants].filter(
+      (variant, variantIndex, variants) =>
+        variant && variants.indexOf(variant) === variantIndex
+    );
+    const realVariants = generatedVariants.filter(isRealCode);
     const backendNeedsFix = res.data.needs_fix ?? true;
+    const selectedFix = realVariants[0] || generatedFix;
 
     return {
       ...recommendation,
-      generated_fix: generatedFix,
+      generated_fix: selectedFix,
+      generated_variants: realVariants.length ? realVariants : generatedVariants,
+      selected_variant_index: 0,
       generated_message: res.data.message || "",
-      needs_fix: backendNeedsFix && isRealCode(generatedFix),
+      needs_fix: backendNeedsFix && realVariants.length > 0,
     };
   };
 
@@ -130,6 +191,10 @@ function SEORecommendations({ websiteId, token }) {
         const dataWithoutFixes = data.map((rec) => ({
           ...rec,
           generated_fix: rec.generated_fix || "",
+          generated_variants: Array.isArray(rec.generated_variants)
+            ? rec.generated_variants
+            : [],
+          selected_variant_index: rec.selected_variant_index || 0,
           generated_message: rec.generated_message || "",
           needs_fix: rec.needs_fix ?? null,
         }));
@@ -182,8 +247,20 @@ function SEORecommendations({ websiteId, token }) {
 
     try {
       const fixed = await generateFix(recommendation);
+      const currentFix = recommendations[index]?.generated_fix || "";
+      const nextVariant =
+        fixed.generated_variants?.find((variant) => variant !== currentFix) ||
+        fixed.generated_fix;
+      const nextSelectedIndex = Math.max(
+        0,
+        fixed.generated_variants?.findIndex((variant) => variant === nextVariant) ?? 0
+      );
       const updated = [...recommendations];
-      updated[index] = fixed;
+      updated[index] = {
+        ...fixed,
+        generated_fix: nextVariant,
+        selected_variant_index: nextSelectedIndex,
+      };
       const sorted = sortByPriority(updated);
 
       setRecommendations(sorted);
@@ -233,6 +310,7 @@ const connectGithub = async () => {
     toast.error("Erreur connexion GitHub");
   }
 };
+
   const loadRepos = async () => {
     try {
       const res = await api.get("/github/repos/", { headers: authHeaders });
@@ -248,6 +326,7 @@ const connectGithub = async () => {
     setSelectedRepo(fullName);
     setSelectedBranch("");
     setBranches([]);
+    setFilePath("");
 
     const repo = repos.find((r) => r.full_name === fullName);
     if (!repo) return;
@@ -265,24 +344,48 @@ const connectGithub = async () => {
     }
   };
 
+  const getAutomaticFilePath = async (repo) => {
+    if (filePath.trim()) {
+      return filePath.trim();
+    }
+
+    const res = await api.get(
+      `/github/candidate-files/${repo.owner}/${repo.name}/?branch=${encodeURIComponent(selectedBranch)}`,
+      { headers: authHeaders }
+    );
+    const files = res.data || [];
+    const targetPath = files[0]?.path || "";
+
+    setFilePath(targetPath);
+
+    return targetPath;
+  };
+
   const applyOnGithub = async (recommendation) => {
     const repo = repos.find((r) => r.full_name === selectedRepo);
 
-    if (!repo || !selectedBranch || !filePath || !recommendation.generated_fix) {
-      toast.error("Choisis dépôt, branche et fichier");
+    if (!repo || !selectedBranch || !recommendation.generated_fix) {
+      toast.error("Choisis un dépôt et une branche");
       return;
     }
 
     setLoadingGithub(true);
 
     try {
+      const targetFilePath = await getAutomaticFilePath(repo);
+
+      if (!targetFilePath) {
+        toast.error("Aucun fichier SEO trouvé automatiquement dans ce dépôt");
+        return;
+      }
+
       const res = await api.post(
         "/github/create-branch-pr/",
         {
           owner: repo.owner,
           repo: repo.name,
           base_branch: selectedBranch,
-          file_path: filePath,
+          file_path: targetFilePath,
           recommendation,
           generated_fix: recommendation.generated_fix,
         },
@@ -343,6 +446,31 @@ const connectGithub = async () => {
       fontWeight: "800",
       whiteSpace: "nowrap",
     },
+    insightRow: {
+      display: "flex",
+      gap: "8px",
+      flexWrap: "wrap",
+      margin: "0 0 16px",
+    },
+    insightChip: {
+      padding: "7px 10px",
+      borderRadius: "8px",
+      background: "var(--bg-primary)",
+      color: "var(--text-secondary)",
+      border: "1px solid var(--border)",
+      fontSize: "12px",
+      fontWeight: "700",
+    },
+    actionList: {
+      margin: "0 0 18px",
+      padding: "12px 16px 12px 28px",
+      borderRadius: "10px",
+      background: "var(--bg-primary)",
+      color: "var(--text-primary)",
+      border: "1px solid var(--border)",
+      fontSize: "14px",
+      lineHeight: "1.6",
+    },
     fixBox: {
       border: "1px solid var(--border)",
       borderRadius: "12px",
@@ -396,6 +524,12 @@ const connectGithub = async () => {
       marginBottom: "10px",
       boxSizing: "border-box",
     },
+    githubActions: {
+      display: "flex",
+      gap: "8px",
+      flexWrap: "wrap",
+      marginBottom: "10px",
+    },
     noFixBox: {
       marginTop: "12px",
       padding: "14px 16px",
@@ -444,6 +578,15 @@ const connectGithub = async () => {
           Boolean(rec.generated_message) ||
           Boolean(generatedFix);
         const isGeneratingFix = loadingFixId === index;
+        const canGenerateFix = isAutoFixEligible(rec);
+        const shouldShowNoFixMessage =
+          canGenerateFix &&
+          !showCodeBlock &&
+          hasFixResult &&
+          hasUsefulGeneratedMessage(rec.generated_message);
+        const canCreateGithubPr = Boolean(
+          selectedRepo && selectedBranch
+        );
 
         return (
           <div
@@ -468,7 +611,33 @@ const connectGithub = async () => {
               {rec.message || rec.description}
             </p>
 
-            {!showCodeBlock && !hasFixResult && (
+            <div style={styles.insightRow}>
+              {rec.impact && (
+                <span style={styles.insightChip}>
+                  {impactLabels[rec.impact] || rec.impact}
+                </span>
+              )}
+              {rec.difficulty && (
+                <span style={styles.insightChip}>
+                  Difficulté : {difficultyLabels[rec.difficulty] || rec.difficulty}
+                </span>
+              )}
+              {Number(rec.estimated_gain) > 0 && (
+                <span style={styles.insightChip}>
+                  Gain estimé : +{rec.estimated_gain}/100
+                </span>
+              )}
+            </div>
+
+            {Array.isArray(rec.action_steps) && rec.action_steps.length > 0 && (
+              <ol style={styles.actionList}>
+                {rec.action_steps.slice(0, 3).map((step, stepIndex) => (
+                  <li key={`${rec.title}-step-${stepIndex}`}>{step}</li>
+                ))}
+              </ol>
+            )}
+
+            {canGenerateFix && !showCodeBlock && !hasFixResult && (
               <button
                 style={styles.btn}
                 onClick={() => handleRegenerate(rec, index)}
@@ -480,7 +649,7 @@ const connectGithub = async () => {
               </button>
             )}
 
-            {!showCodeBlock && hasFixResult && (
+            {shouldShowNoFixMessage && (
               <div style={styles.noFixBox}>
                 {rec.generated_message ||
                   "Cette recommandation nécessite une amélioration manuelle, pas un code direct à copier."}
@@ -540,16 +709,16 @@ const connectGithub = async () => {
                       Appliquer sur GitHub
                     </h4>
 
-                    <button style={styles.btn} onClick={connectGithub}>
-                      Connecter GitHub
-                    </button>
+                    <div style={styles.githubActions}>
+                      <button style={styles.btn} onClick={connectGithub}>
+                        Connecter GitHub
+                      </button>
 
-                    <button
-                      style={{ ...styles.btn, marginLeft: "8px" }}
-                      onClick={loadRepos}
-                    >
-                      Charger dépôts
-                    </button>
+                      <button style={styles.btn} onClick={loadRepos}>
+                        Charger dépôts
+                      </button>
+
+                    </div>
 
                     <select
                       style={styles.input}
@@ -567,7 +736,10 @@ const connectGithub = async () => {
                     <select
                       style={styles.input}
                       value={selectedBranch}
-                      onChange={(e) => setSelectedBranch(e.target.value)}
+                      onChange={(e) => {
+                        setSelectedBranch(e.target.value);
+                        setFilePath("");
+                      }}
                     >
                       <option value="">Choisir une branche</option>
                       {branches.map((branch) => (
@@ -577,25 +749,20 @@ const connectGithub = async () => {
                       ))}
                     </select>
 
-                    <input
-                      style={styles.input}
-                      value={filePath}
-                      onChange={(e) => setFilePath(e.target.value)}
-                      placeholder="Chemin du fichier : index.html ou src/pages/Home.jsx"
-                    />
-
                     <button
                       style={{
                         ...styles.btn,
                         width: "100%",
-                        background:
-                          "linear-gradient(90deg, #059669, #10b981)",
+                        background: canCreateGithubPr
+                          ? "linear-gradient(90deg, #059669, #10b981)"
+                          : "#94a3b8",
+                        cursor: canCreateGithubPr ? "pointer" : "not-allowed",
                       }}
                       onClick={() => applyOnGithub(rec)}
-                      disabled={loadingGithub}
+                      disabled={loadingGithub || !canCreateGithubPr}
                     >
                       {loadingGithub
-                        ? "Création PR..."
+                        ? "Création branche + PR..."
                         : "Créer branche + Pull Request"}
                     </button>
                   </div>

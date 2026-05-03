@@ -2,6 +2,7 @@ import { Link, useLocation } from "react-router-dom";
 import { useState, useEffect } from "react";
 import api from "../services/api";
 import { useTheme } from "../context/useTheme";
+import toast from "react-hot-toast";
 
 function Navbar() {
   const location = useLocation();
@@ -19,6 +20,7 @@ function Navbar() {
     setToken(null);
     setIsSuperAdmin(false);
 
+    toast.success("Déconnexion réussie.");
     window.location.replace("/login");
   };
 

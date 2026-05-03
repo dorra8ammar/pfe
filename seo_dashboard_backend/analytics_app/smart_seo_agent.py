@@ -899,6 +899,152 @@ class SmartSEOAgent:
     # MÉTHODE PRINCIPALE
     # =========================================================================
 
+    def enrich_recommendation(self, rec):
+        """Ajoute des informations utiles pour l'interface IA."""
+        category = rec.get('category', 'content')
+        priority = rec.get('priority', 'medium')
+
+        impact_by_priority = {'high': 'high', 'medium': 'medium', 'low': 'low'}
+        gain_by_priority = {'high': 15, 'medium': 8, 'low': 3}
+        difficulty_by_category = {
+            'title': 'easy',
+            'meta': 'easy',
+            'structure': 'medium',
+            'content': 'medium',
+            'technical': 'hard',
+            'traffic': 'medium',
+            'seo': 'medium',
+            'semantic': 'medium',
+            'top_page_content': 'medium',
+            'benchmark': 'easy',
+            'global': 'medium',
+        }
+        action_steps_by_category = {
+            'title': [
+                "Rédiger un titre clair de 30 à 60 caractères.",
+                "Placer le mot-clé principal au début si possible.",
+                "Garder le nom de marque à la fin du titre.",
+            ],
+            'meta': [
+                "Rédiger une meta description de 50 à 160 caractères.",
+                "Ajouter une promesse claire et un appel à l'action.",
+                "Inclure le mot-clé principal naturellement.",
+            ],
+            'structure': [
+                "Garder une seule balise H1 sur la page.",
+                "Utiliser des H2/H3 pour organiser les sections.",
+                "Vérifier que le H1 décrit précisément la page.",
+            ],
+            'content': [
+                "Ajouter du contenu utile autour du sujet principal.",
+                "Répondre aux questions fréquentes des visiteurs.",
+                "Ajouter des liens internes vers les pages importantes.",
+            ],
+            'technical': [
+                "Compresser les images et activer le lazy loading.",
+                "Réduire les scripts inutiles.",
+                "Vérifier les balises canonical, viewport et schema.",
+            ],
+            'traffic': [
+                "Optimiser les pages qui reçoivent déjà du trafic.",
+                "Ajouter des appels à l'action visibles.",
+                "Améliorer le maillage interne depuis les pages fortes.",
+            ],
+            'seo': [
+                "Améliorer le title et la meta description.",
+                "Renforcer le contenu lié au mot-clé ciblé.",
+                "Ajouter des liens internes vers la page concernée.",
+            ],
+            'semantic': [
+                "Ajouter des synonymes et termes associés.",
+                "Développer les sections autour des intentions de recherche.",
+                "Structurer le contenu avec des sous-titres explicites.",
+            ],
+            'top_page_content': [
+                "Optimiser cette page en priorité car elle reçoit déjà du trafic.",
+                "Ajouter des mots-clés secondaires et du contenu utile.",
+                "Ajouter des liens vers une page de conversion.",
+            ],
+            'global': [
+                "Traiter d'abord les recommandations de priorité haute.",
+                "Corriger ensuite les optimisations de contenu.",
+                "Mesurer l'évolution après quelques jours.",
+            ],
+            'benchmark': [
+                "Comparer le CTR et la position avec la référence du secteur.",
+                "Prioriser les mots-clés proches de la première page.",
+            ],
+        }
+
+        rec['impact'] = rec.get('impact') or impact_by_priority.get(priority, 'medium')
+        rec['difficulty'] = rec.get('difficulty') or difficulty_by_category.get(category, 'medium')
+        rec['estimated_gain'] = rec.get(
+            'estimated_gain',
+            rec.get('gain', gain_by_priority.get(priority, 5)),
+        )
+        rec['action_steps'] = rec.get('action_steps') or action_steps_by_category.get(
+            category,
+            [
+                "Analyser la page concernée.",
+                "Appliquer la correction recommandée.",
+                "Mesurer l'effet après indexation.",
+            ],
+        )
+        rec['is_actionable'] = category not in ['global', 'benchmark'] and priority in ['high', 'medium']
+        return rec
+
+    def is_positive_low_priority(self, rec):
+        if rec.get('priority') != 'low':
+            return False
+        if rec.get('category') in ['global', 'benchmark']:
+            return False
+
+        message = (rec.get('message') or rec.get('description') or '').lower()
+        positive_markers = [
+            'bonne longueur',
+            'correct',
+            'toutes les images',
+            'contenu riche',
+            'bon maillage',
+            'serveur rapide',
+            'bon trafic',
+            'bon ctr',
+            'bonne position',
+        ]
+        return any(marker in message for marker in positive_markers)
+
+    def finalize_recommendations(self, recommendations):
+        """Dedoublonne, enrichit et reduit le bruit des recommandations."""
+        seen = set()
+        final_items = []
+
+        for rec in recommendations:
+            key = (
+                rec.get('category'),
+                rec.get('title'),
+                rec.get('message') or rec.get('description'),
+            )
+            if key in seen:
+                continue
+            seen.add(key)
+
+            if self.is_positive_low_priority(rec):
+                continue
+
+            final_items.append(self.enrich_recommendation(rec))
+
+        priority_order = {'high': 0, 'medium': 1, 'low': 2}
+        score_cards = [item for item in final_items if item.get('category') == 'global']
+        other_items = [item for item in final_items if item.get('category') != 'global']
+        other_items.sort(
+            key=lambda item: (
+                priority_order.get(item.get('priority', 'medium'), 9),
+                -int(item.get('estimated_gain', 0) or 0),
+            )
+        )
+
+        return score_cards + other_items[:12]
+
     def analyze(self):
         """Lance l'analyse complète et retourne les recommandations."""
         print(f"Agent SEO: Analyse de {self.site_url}")
@@ -967,7 +1113,7 @@ class SmartSEOAgent:
                 'gain': 0,
             })
 
-        return self.recommendations
+        return self.finalize_recommendations(self.recommendations)
 
 
 # =============================================================================

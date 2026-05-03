@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import api from "../services/api";
+import toast from "react-hot-toast";
 
 function Register() {
   const [username, setUsername] = useState("");
@@ -27,10 +28,12 @@ function Register() {
       setEmail("");
       setPassword("");
       setIsRegistered(true);
+      toast.success("Inscription envoyée. Attendez l'activation par l'administrateur.");
     } catch (error) {
-      setErrorMessage(
-        error.response?.data?.error || "Erreur lors de l'inscription."
-      );
+      const message =
+        error.response?.data?.error || "Erreur lors de l'inscription.";
+      setErrorMessage(message);
+      toast.error(message);
       setTimeout(() => setErrorMessage(""), 3000);
     } finally {
       setIsLoading(false);
@@ -250,29 +253,29 @@ function Register() {
             SEO<span style={{ color: "#c4b5fd" }}>mind</span>
           </h1>
           <p style={styles.leftText}>
-            Créez votre compte gratuitement et commencez à analyser la
-            visibilité de votre site web.
+            Créez votre compte et commencez à analyser la visibilité de votre
+            site web avec vos données Google.
           </p>
 
           <div style={styles.leftStats}>
             <div style={styles.statBox}>
-              <div style={styles.statNum}>10M+</div>
-              <div style={styles.statLabel}>Mots-clés suivis</div>
+              <div style={styles.statNum}>GA4</div>
+              <div style={styles.statLabel}>Analytics</div>
             </div>
             <div style={styles.statBox}>
-              <div style={styles.statNum}>800K</div>
-              <div style={styles.statLabel}>Utilisateurs</div>
+              <div style={styles.statNum}>GSC</div>
+              <div style={styles.statLabel}>Search Console</div>
             </div>
             <div style={styles.statBox}>
-              <div style={styles.statNum}>190+</div>
-              <div style={styles.statLabel}>Pays</div>
+              <div style={styles.statNum}>IA</div>
+              <div style={styles.statLabel}>Recommandations</div>
             </div>
           </div>
         </div>
 
         <div style={styles.rightPanel}>
           <h2 style={styles.title}>Inscription</h2>
-          <p style={styles.subtitle}>Crée ton compte gratuitement</p>
+          <p style={styles.subtitle}>Crée ton compte SEOmind</p>
 
           {errorMessage && <div style={styles.errorBox}>{errorMessage}</div>}
 

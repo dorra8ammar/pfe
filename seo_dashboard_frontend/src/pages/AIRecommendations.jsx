@@ -10,6 +10,27 @@ const SELECTED_SITE_NAME_STORAGE_KEY = "selected_dashboard_site_name";
 const LEGACY_AI_SITE_STORAGE_KEY = "selected_ai_site_id";
 const AI_PAGE_CACHE_KEY = "ai_recommendations_page_cache";
 
+const opportunityPriorityConfig = {
+  high: {
+    label: "Haute",
+    color: "#dc2626",
+    bg: "#fee2e2",
+    border: "#fecaca",
+  },
+  medium: {
+    label: "Moyenne",
+    color: "#d97706",
+    bg: "#fef3c7",
+    border: "#fde68a",
+  },
+  low: {
+    label: "Basse",
+    color: "#059669",
+    bg: "#d1fae5",
+    border: "#a7f3d0",
+  },
+};
+
 const readAiPageCache = () => {
   try {
     return JSON.parse(sessionStorage.getItem(AI_PAGE_CACHE_KEY) || "null");
@@ -64,6 +85,7 @@ function AIRecommendations() {
     } catch (error) {
       console.error(error);
       setSites([]);
+      toast.error("Impossible de charger vos sites.");
     }
   }, []);
   
@@ -86,6 +108,7 @@ function AIRecommendations() {
     } catch (error) {
       console.error(error);
       setSeoOpportunities([]);
+      toast.error("Impossible de charger les opportunités SEO.");
     } finally {
       setLoadingOpportunities(false);
     }
@@ -105,6 +128,7 @@ function AIRecommendations() {
     } catch (error) {
       console.error(error);
       setSeoScore(null);
+      toast.error("Impossible de charger le score SEO.");
     } finally {
       setLoadingSeoScore(false);
     }
@@ -170,6 +194,7 @@ function AIRecommendations() {
         setCurrentSiteName("");
         setSeoScore(null);
         setSeoOpportunities([]);
+        toast.error("Le site sélectionné n'existe plus. Sélectionnez un autre site dans le Dashboard.");
       }
     } else if (!savedSiteId) {
       setSelectedSiteMissing(false);
@@ -242,7 +267,9 @@ function AIRecommendations() {
       background: "var(--bg-secondary)",
       padding: "16px",
       borderRadius: "12px",
+      border: "1px solid var(--border)",
       borderLeft: "5px solid var(--accent)",
+      transition: "border-color 0.2s ease, box-shadow 0.2s ease",
     },
     opportunityTitle: {
       margin: "0 0 8px",
@@ -257,9 +284,31 @@ function AIRecommendations() {
       lineHeight: "1.5",
     },
     badgeRow: {
-      fontSize: "12px",
+      display: "flex",
+      flexWrap: "wrap",
+      gap: "8px",
       marginTop: "10px",
+    },
+    priorityBadge: {
+      display: "inline-flex",
+      alignItems: "center",
+      gap: "6px",
+      padding: "6px 10px",
+      borderRadius: "999px",
+      border: "1px solid transparent",
+      fontSize: "12px",
+      fontWeight: "700",
+    },
+    metaBadge: {
+      display: "inline-flex",
+      alignItems: "center",
+      padding: "6px 10px",
+      borderRadius: "999px",
+      background: "var(--bg-primary)",
+      border: "1px solid var(--border)",
       color: "var(--text-secondary)",
+      fontSize: "12px",
+      fontWeight: "600",
     },
     infoBox: {
       background: "var(--bg-secondary)",
@@ -358,17 +407,42 @@ function AIRecommendations() {
 
           {!loadingOpportunities && seoOpportunities.length > 0 && (
             <div style={styles.opportunityGrid}>
-              {seoOpportunities.map((opp, index) => (
-                <div key={index} style={styles.opportunityCard}>
-                  <h4 style={styles.opportunityTitle}>{opp.title}</h4>
-                  <p style={styles.opportunityDescription}>{opp.description}</p>
-                  <div style={styles.badgeRow}>
-                    🔥 Priorité : <strong>{opp.priority}</strong> | ⚡ Impact :{" "}
-                    <strong>{opp.impact}</strong> | 🛠 Difficulté :{" "}
-                    <strong>{opp.difficulty}</strong>
+              {seoOpportunities.map((opp, index) => {
+                const priority =
+                  opportunityPriorityConfig[opp.priority] ||
+                  opportunityPriorityConfig.medium;
+
+                return (
+                  <div
+                    key={index}
+                    style={{
+                      ...styles.opportunityCard,
+                      borderColor: priority.border,
+                      borderLeftColor: priority.color,
+                      boxShadow: `0 0 0 1px ${priority.border}`,
+                    }}
+                  >
+                    <h4 style={styles.opportunityTitle}>{opp.title}</h4>
+                    <p style={styles.opportunityDescription}>{opp.description}</p>
+                    <div style={styles.badgeRow}>
+                      <span
+                        style={{
+                          ...styles.priorityBadge,
+                          color: priority.color,
+                          background: priority.bg,
+                          borderColor: priority.border,
+                        }}
+                      >
+                        Priorité : {priority.label}
+                      </span>
+                      <span style={styles.metaBadge}>Impact : {opp.impact}</span>
+                      <span style={styles.metaBadge}>
+                        Difficulté : {opp.difficulty}
+                      </span>
+                    </div>
                   </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           )}
         </div>

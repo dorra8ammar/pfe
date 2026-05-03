@@ -8,6 +8,17 @@ from reportlab.lib import colors
 from reportlab.lib.units import inch, cm
 from reportlab.lib.enums import TA_CENTER, TA_LEFT, TA_RIGHT
 
+
+def build_excel_csv_response(df, filename):
+    csv_content = df.to_csv(index=False, sep=';', lineterminator='\n')
+    response = HttpResponse(
+        '\ufeff' + csv_content,
+        content_type='text/csv; charset=utf-8',
+    )
+    response['Content-Disposition'] = f'attachment; filename="{filename}"'
+    return response
+
+
 def export_seo_to_csv(seo_data, website_name):
     """Exporte les données SEO en CSV"""
     if not seo_data:
@@ -62,6 +73,56 @@ def export_analytics_to_csv(ga_data, website_name):
     
     df.to_csv(response, index=False, encoding='utf-8-sig')
     return response
+
+
+def export_seo_to_csv(seo_data, website_name):
+    """Exporte les donnees SEO dans un CSV lisible directement par Excel."""
+    filename = f'seo_report_{website_name}_{datetime.now().strftime("%Y%m%d")}.csv'
+
+    if not seo_data:
+        df = pd.DataFrame(columns=['Mot-clé', 'Clics', 'Impressions', 'CTR (%)', 'Position'])
+        return build_excel_csv_response(df, filename)
+
+    df = pd.DataFrame(seo_data)
+    df = df.rename(columns={
+        'keyword': 'Mot-clé',
+        'clicks': 'Clics',
+        'impressions': 'Impressions',
+        'ctr': 'CTR (%)',
+        'position': 'Position',
+        'is_simulated': 'Donnée simulée',
+    })
+
+    if 'CTR (%)' in df.columns:
+        df['CTR (%)'] = df['CTR (%)'].apply(
+            lambda x: f"{x * 100:.2f}%" if isinstance(x, (int, float)) else x
+        )
+
+    columns = ['Mot-clé', 'Clics', 'Impressions', 'CTR (%)', 'Position']
+    if 'Donnée simulée' in df.columns:
+        columns.append('Donnée simulée')
+    df = df[[column for column in columns if column in df.columns]]
+
+    return build_excel_csv_response(df, filename)
+
+
+def export_analytics_to_csv(ga_data, website_name):
+    """Exporte les donnees Google Analytics dans un CSV lisible directement par Excel."""
+    filename = f'analytics_report_{website_name}_{datetime.now().strftime("%Y%m%d")}.csv'
+
+    if not ga_data:
+        df = pd.DataFrame(columns=['Date', 'Utilisateurs', 'Sessions', 'Pages vues'])
+        return build_excel_csv_response(df, filename)
+
+    df = pd.DataFrame(ga_data)
+    df = df.rename(columns={
+        'date': 'Date',
+        'users': 'Utilisateurs',
+        'sessions': 'Sessions',
+        'views': 'Pages vues',
+    })
+
+    return build_excel_csv_response(df, filename)
 
 
 def export_full_report_pdf(gsc_data, ga_data, website_name, website_url):

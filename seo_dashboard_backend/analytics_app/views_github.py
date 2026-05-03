@@ -1,4 +1,5 @@
 import base64
+import difflib
 import re
 import secrets
 from datetime import datetime
@@ -44,6 +45,51 @@ def build_branch_name(prefix="seo-fix"):
     return f"{prefix}-{now}"
 
 
+def slugify(value: str, fallback="seo-fix") -> str:
+    value = (value or fallback).lower()
+    value = re.sub(r"[^a-z0-9]+", "-", value).strip("-")
+    return value[:48] or fallback
+
+
+def build_seo_branch_name(recommendation: dict):
+    title = recommendation.get("title") if isinstance(recommendation, dict) else ""
+    now = datetime.now().strftime("%Y%m%d-%H%M%S")
+    return f"seo-fix/{slugify(title) or 'recommendation'}-{now}"
+
+
+def detect_fix_type(recommendation: dict, generated_fix: str) -> str:
+    title = (recommendation.get("title") or "").lower()
+    category = (recommendation.get("category") or "").lower()
+    fix_lower = (generated_fix or "").lower()
+
+    if "<title" in fix_lower or "titre" in title or category == "title":
+        return "title"
+    if "meta" in fix_lower or "meta" in title or category == "meta":
+        return "meta"
+    if "<h1" in fix_lower or "h1" in title or "structure" in category:
+        return "h1"
+    if "<img" in fix_lower or "image" in title:
+        return "image_alt"
+    if "liens internes" in title or "maillage" in title:
+        return "internal_links"
+    return "content"
+
+
+def extract_tag_text(generated_fix: str, tag_name: str):
+    match = re.search(
+        rf"<{tag_name}[^>]*>(.*?)</{tag_name}>",
+        generated_fix or "",
+        re.IGNORECASE | re.DOTALL,
+    )
+    return match.group(1).strip() if match else ""
+
+
+def get_file_extension(path: str):
+    if "." not in path:
+        return ""
+    return path.rsplit(".", 1)[-1].lower()
+
+
 def replace_or_insert_title(content: str, new_title: str) -> str:
     title_pattern = re.compile(r"<title>.*?</title>", re.IGNORECASE | re.DOTALL)
     title_tag = f"<title>{new_title}</title>"
@@ -55,6 +101,24 @@ def replace_or_insert_title(content: str, new_title: str) -> str:
         return content.replace("</head>", f"  {title_tag}\n</head>", 1)
 
     return f"{title_tag}\n{content}"
+
+
+def replace_or_insert_react_title(content: str, new_title: str) -> str:
+    helmet_title_pattern = re.compile(
+        r"<title>.*?</title>",
+        re.IGNORECASE | re.DOTALL,
+    )
+    document_title_pattern = re.compile(
+        r"document\.title\s*=\s*['\"`].*?['\"`]\s*;?",
+        re.IGNORECASE | re.DOTALL,
+    )
+
+    if helmet_title_pattern.search(content):
+        return helmet_title_pattern.sub(f"<title>{new_title}</title>", content, count=1)
+    if document_title_pattern.search(content):
+        return document_title_pattern.sub(f'document.title = "{new_title}";', content, count=1)
+
+    return content + f'\n\n// SEOmind\nuseEffect(() => {{ document.title = "{new_title}"; }}, []);\n'
 
 
 def replace_or_insert_meta_description(content: str, new_description: str) -> str:
@@ -72,6 +136,16 @@ def replace_or_insert_meta_description(content: str, new_description: str) -> st
         return content.replace("</head>", f"  {meta_tag}\n</head>", 1)
 
     return f"{meta_tag}\n{content}"
+
+
+def replace_or_insert_h1(content: str, new_h1: str) -> str:
+    h1_pattern = re.compile(r"<h1\b[^>]*>.*?</h1>", re.IGNORECASE | re.DOTALL)
+    h1_tag = f"<h1>{new_h1}</h1>"
+
+    if h1_pattern.search(content):
+        return h1_pattern.sub(h1_tag, content, count=1)
+
+    return append_before_body_end(content, "\n" + h1_tag + "\n")
 
 
 def add_alt_to_first_img_without_alt(content: str, alt_text: str) -> str:
@@ -103,6 +177,26 @@ def apply_generic_fix(content: str, recommendation: dict, generated_fix: str) ->
     ).lower()
 
     fix_lower = generated_fix.lower()
+    fix_type = detect_fix_type(recommendation, generated_fix)
+
+    if fix_type == "title":
+        extracted_title = extract_tag_text(generated_fix, "title")
+        if extracted_title:
+            return replace_or_insert_title(content, extracted_title)
+
+    if fix_type == "meta":
+        match = re.search(
+            r'content=["\'](.*?)["\']',
+            generated_fix,
+            re.IGNORECASE | re.DOTALL,
+        )
+        if match:
+            return replace_or_insert_meta_description(content, match.group(1).strip())
+
+    if fix_type == "h1":
+        extracted_h1 = extract_tag_text(generated_fix, "h1")
+        if extracted_h1:
+            return replace_or_insert_h1(content, extracted_h1)
 
     if "<title>" in fix_lower:
         match = re.search(
@@ -141,6 +235,79 @@ def apply_generic_fix(content: str, recommendation: dict, generated_fix: str) ->
         return append_before_body_end(content, "\n" + generated_fix + "\n")
 
     return append_before_body_end(content, "\n" + generated_fix + "\n")
+
+
+def apply_fix_to_file(content: str, file_path: str, recommendation: dict, generated_fix: str) -> tuple[str, str]:
+    fix_type = detect_fix_type(recommendation, generated_fix)
+    extension = get_file_extension(file_path)
+
+    if fix_type == "title" and extension in {"js", "jsx", "ts", "tsx"}:
+        extracted_title = extract_tag_text(generated_fix, "title")
+        if extracted_title:
+            return replace_or_insert_react_title(content, extracted_title), fix_type
+
+    return apply_generic_fix(content, recommendation, generated_fix), fix_type
+
+
+def build_unified_diff(old_content: str, new_content: str, file_path: str) -> str:
+    return "".join(
+        difflib.unified_diff(
+            old_content.splitlines(keepends=True),
+            new_content.splitlines(keepends=True),
+            fromfile=f"a/{file_path}",
+            tofile=f"b/{file_path}",
+        )
+    )
+
+
+def fetch_github_file(headers, owner, repo, path, branch):
+    response = requests.get(
+        f"https://api.github.com/repos/{owner}/{repo}/contents/{path}",
+        headers=headers,
+        params={"ref": branch},
+        timeout=30,
+    )
+
+    if response.status_code != 200:
+        return None, Response(
+            {
+                "error": "Impossible de lire le fichier",
+                "details": response.json(),
+            },
+            status=response.status_code,
+        )
+
+    data = response.json()
+    encoded = data.get("content", "").replace("\n", "")
+    decoded = base64.b64decode(encoded).decode("utf-8")
+    return {
+        "path": data.get("path"),
+        "sha": data.get("sha"),
+        "content": decoded,
+    }, None
+
+
+def build_commit_message(recommendation: dict, file_path: str):
+    fix_type = detect_fix_type(recommendation, "")
+    title = recommendation.get("title", "SEO")
+    return f"fix(seo): apply {slugify(fix_type, 'seo')} recommendation in {file_path}"
+
+
+def build_pull_request_body(recommendation: dict, file_path: str, fix_type: str, diff_text: str):
+    return (
+        "## Correction SEO\n\n"
+        f"- Type : {fix_type}\n"
+        f"- Priorité : {recommendation.get('priority', 'medium')}\n"
+        f"- Fichier : `{file_path}`\n"
+        f"- Recommandation : {recommendation.get('title', '')}\n\n"
+        "## Détail\n\n"
+        f"{recommendation.get('message', recommendation.get('description', ''))}\n\n"
+        "## Aperçu du changement\n\n"
+        "```diff\n"
+        f"{diff_text[:5000]}\n"
+        "```\n\n"
+        "_Pull Request générée par SEOmind._"
+    )
 
 
 # =========================================================
@@ -352,6 +519,143 @@ def github_get_file(request):
     })
 
 
+@api_view(["GET"])
+@permission_classes([IsAuthenticated])
+def github_candidate_files(request, owner, repo):
+    try:
+        token = get_github_token_for_user(request.user)
+    except Exception as e:
+        return Response({"error": str(e)}, status=400)
+
+    branch = request.GET.get("branch")
+    if not branch:
+        return Response({"error": "branch est obligatoire"}, status=400)
+
+    headers = get_github_headers(token)
+    tree_res = requests.get(
+        f"https://api.github.com/repos/{owner}/{repo}/git/trees/{branch}",
+        headers=headers,
+        params={"recursive": "1"},
+        timeout=30,
+    )
+
+    if tree_res.status_code != 200:
+        return Response(
+            {
+                "error": "Impossible de scanner les fichiers du dépôt",
+                "details": tree_res.json(),
+            },
+            status=tree_res.status_code,
+        )
+
+    preferred_names = {
+        "index.html": 100,
+        "src/pages/home.jsx": 95,
+        "src/pages/home.tsx": 95,
+        "src/app.jsx": 90,
+        "src/app.tsx": 90,
+        "src/main.jsx": 80,
+        "src/main.tsx": 80,
+        "app/page.jsx": 95,
+        "app/page.tsx": 95,
+        "pages/index.jsx": 95,
+        "pages/index.tsx": 95,
+        "templates/index.html": 90,
+        "templates/home.html": 90,
+    }
+    valid_extensions = {"html", "jsx", "tsx", "js", "ts"}
+    ignored_parts = {".git", "node_modules", "dist", "build", ".next", "coverage"}
+
+    candidates = []
+    for item in tree_res.json().get("tree", []):
+        if item.get("type") != "blob":
+            continue
+
+        path = item.get("path", "")
+        lower_path = path.lower()
+        if any(part in lower_path.split("/") for part in ignored_parts):
+            continue
+
+        ext = get_file_extension(path)
+        if ext not in valid_extensions:
+            continue
+
+        score = preferred_names.get(lower_path, 20)
+        if "home" in lower_path or "index" in lower_path or "page" in lower_path:
+            score += 20
+        if "seo" in lower_path or "head" in lower_path or "layout" in lower_path:
+            score += 15
+
+        candidates.append({
+            "path": path,
+            "score": score,
+            "type": ext,
+        })
+
+    candidates.sort(key=lambda item: item["score"], reverse=True)
+    return Response(candidates[:25])
+
+
+@api_view(["POST"])
+@permission_classes([IsAuthenticated])
+def github_preview_fix(request):
+    try:
+        token = get_github_token_for_user(request.user)
+    except Exception as e:
+        return Response({"error": str(e)}, status=400)
+
+    owner = request.data.get("owner")
+    repo = request.data.get("repo")
+    base_branch = request.data.get("base_branch")
+    file_path = request.data.get("file_path")
+    recommendation = request.data.get("recommendation")
+    generated_fix = request.data.get("generated_fix")
+
+    if not all([owner, repo, base_branch, file_path, recommendation, generated_fix]):
+        return Response(
+            {
+                "error": (
+                    "owner, repo, base_branch, file_path, recommendation "
+                    "et generated_fix sont obligatoires"
+                )
+            },
+            status=400,
+        )
+
+    headers = get_github_headers(token)
+    file_data, error_response = fetch_github_file(
+        headers, owner, repo, file_path, base_branch
+    )
+    if error_response:
+        return error_response
+
+    new_content, fix_type = apply_fix_to_file(
+        file_data["content"],
+        file_path,
+        recommendation,
+        generated_fix,
+    )
+
+    if new_content == file_data["content"]:
+        return Response(
+            {
+                "error": "La correction ne modifie pas ce fichier. Choisissez un autre fichier ou une autre recommandation.",
+            },
+            status=400,
+        )
+
+    diff_text = build_unified_diff(file_data["content"], new_content, file_path)
+
+    return Response({
+        "file_path": file_path,
+        "fix_type": fix_type,
+        "sha": file_data["sha"],
+        "diff": diff_text,
+        "old_content": file_data["content"],
+        "new_content": new_content,
+    })
+
+
 # =========================================================
 # CREATE BRANCH + PUSH FIX + PULL REQUEST
 # =========================================================
@@ -370,6 +674,7 @@ def github_create_branch_and_pr(request):
     file_path = request.data.get("file_path")
     recommendation = request.data.get("recommendation")
     generated_fix = request.data.get("generated_fix")
+    previewed_content = request.data.get("previewed_content")
 
     if not all([owner, repo, base_branch, file_path, recommendation, generated_fix]):
         return Response(
@@ -400,7 +705,7 @@ def github_create_branch_and_pr(request):
         )
 
     base_sha = branch_res.json()["object"]["sha"]
-    new_branch = build_branch_name()
+    new_branch = build_seo_branch_name(recommendation)
 
     create_ref_res = requests.post(
         f"https://api.github.com/repos/{owner}/{repo}/git/refs",
@@ -421,33 +726,33 @@ def github_create_branch_and_pr(request):
             status=create_ref_res.status_code,
         )
 
-    file_res = requests.get(
-        f"https://api.github.com/repos/{owner}/{repo}/contents/{file_path}",
-        headers=headers,
-        params={"ref": base_branch},
-        timeout=30,
+    file_data, error_response = fetch_github_file(
+        headers, owner, repo, file_path, base_branch
     )
+    if error_response:
+        return error_response
 
-    if file_res.status_code != 200:
-        return Response(
-            {
-                "error": "Impossible de lire le fichier",
-                "details": file_res.json(),
-            },
-            status=file_res.status_code,
+    current_sha = file_data["sha"]
+    current_content = file_data["content"]
+
+    if previewed_content:
+        new_content = previewed_content
+        fix_type = detect_fix_type(recommendation, generated_fix)
+    else:
+        new_content, fix_type = apply_fix_to_file(
+            current_content,
+            file_path,
+            recommendation,
+            generated_fix,
         )
 
-    file_data = file_res.json()
-    current_sha = file_data["sha"]
-    current_content = base64.b64decode(
-        file_data["content"].replace("\n", "")
-    ).decode("utf-8")
+    if new_content == current_content:
+        return Response(
+            {"error": "La correction ne modifie pas ce fichier."},
+            status=400,
+        )
 
-    new_content = apply_generic_fix(
-        current_content,
-        recommendation,
-        generated_fix,
-    )
+    diff_text = build_unified_diff(current_content, new_content, file_path)
 
     encoded_content = base64.b64encode(
         new_content.encode("utf-8")
@@ -457,7 +762,7 @@ def github_create_branch_and_pr(request):
         f"https://api.github.com/repos/{owner}/{repo}/contents/{file_path}",
         headers=headers,
         json={
-            "message": f"SEOmind: apply SEO fix in {file_path}",
+            "message": build_commit_message(recommendation, file_path),
             "content": encoded_content,
             "sha": current_sha,
             "branch": new_branch,
@@ -481,11 +786,7 @@ def github_create_branch_and_pr(request):
             "title": f"SEOmind fix: {recommendation.get('title', 'SEO improvement')}",
             "head": new_branch,
             "base": base_branch,
-            "body": (
-                "Pull Request générée automatiquement par SEOmind.\n\n"
-                f"Recommandation : {recommendation.get('title', '')}\n"
-                f"Détail : {recommendation.get('message', recommendation.get('description', ''))}"
-            ),
+            "body": build_pull_request_body(recommendation, file_path, fix_type, diff_text),
         },
         timeout=30,
     )
@@ -506,4 +807,5 @@ def github_create_branch_and_pr(request):
         "branch_name": new_branch,
         "pull_request_url": pr_data.get("html_url"),
         "pull_request_number": pr_data.get("number"),
+        "diff": diff_text,
     })

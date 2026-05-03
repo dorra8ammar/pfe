@@ -1,409 +1,629 @@
+import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
-import { BarChart2, Search, Sparkles, FileDown, ArrowRight, CheckCircle2, TrendingUp } from "lucide-react";
 import {
-  AreaChart,
   Area,
-  XAxis,
-  YAxis,
+  AreaChart,
   CartesianGrid,
-  Tooltip,
   Legend,
   ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
 } from "recharts";
+import {
+  CheckCircle2,
+  Download,
+  FileText,
+  GitPullRequest,
+  Pause,
+  Play,
+  Sparkles,
+} from "lucide-react";
 
-// ─── DONNÉES FICTIVES ────────────────────────────────────────────────────────
-const demoGaData = [
-  { date: "01/04", users: 45, sessions: 62, views: 128 },
-  { date: "02/04", users: 52, sessions: 71, views: 145 },
-  { date: "03/04", users: 48, sessions: 65, views: 132 },
-  { date: "04/04", users: 67, sessions: 89, views: 178 },
-  { date: "05/04", users: 73, sessions: 94, views: 201 },
-  { date: "06/04", users: 58, sessions: 76, views: 156 },
-  { date: "07/04", users: 82, sessions: 105, views: 234 },
+const trafficData = [
+  { date: "Démarrage", users: 42, sessions: 61, views: 132 },
+  { date: "Exploration", users: 48, sessions: 68, views: 151 },
+  { date: "Lecture", users: 51, sessions: 73, views: 166 },
+  { date: "Diagnostic", users: 44, sessions: 64, views: 141 },
+  { date: "Priorités", users: 57, sessions: 82, views: 196 },
+  { date: "Contenu", users: 62, sessions: 90, views: 214 },
+  { date: "Technique", users: 71, sessions: 103, views: 248 },
+  { date: "Maillage", users: 69, sessions: 99, views: 232 },
+  { date: "Tests", users: 83, sessions: 117, views: 279 },
+  { date: "Correction", users: 91, sessions: 132, views: 318 },
+  { date: "Validation", users: 86, sessions: 124, views: 296 },
+  { date: "Publication", users: 98, sessions: 141, views: 351 },
+  { date: "Suivi", users: 104, sessions: 153, views: 377 },
+  { date: "Lecture IA", users: 112, sessions: 164, views: 405 },
 ];
 
-const demoSeoData = [
-  { keyword: "seo optimisation", clicks: 45, impressions: 320, ctr: 0.14, position: 4.2 },
-  { keyword: "référencement site", clicks: 32, impressions: 280, ctr: 0.11, position: 5.8 },
-  { keyword: "google analytics", clicks: 28, impressions: 245, ctr: 0.11, position: 6.1 },
-  { keyword: "search console", clicks: 22, impressions: 198, ctr: 0.11, position: 7.3 },
-  { keyword: "mots-clés SEO", clicks: 18, impressions: 156, ctr: 0.12, position: 8.0 },
+const seoKeywords = [
+  {
+    keyword: "requête principale",
+    intent: "Découverte",
+    signal: "Titre à clarifier",
+    action: "Réécrire le title et la meta description.",
+    type: "Extrait à améliorer",
+  },
+  {
+    keyword: "requête service",
+    intent: "Comparaison",
+    signal: "Contenu proche d'une bonne visibilité",
+    action: "Ajouter des sections utiles et des liens internes.",
+    type: "Proche première page",
+  },
+  {
+    keyword: "requête audit",
+    intent: "Analyse",
+    signal: "Signal stable",
+    action: "Conserver la structure et enrichir les réponses.",
+    type: "Stable",
+  },
+  {
+    keyword: "requête contenu",
+    intent: "Information",
+    signal: "Page à compléter",
+    action: "Ajouter une FAQ et des exemples génériques.",
+    type: "Contenu",
+  },
+  {
+    keyword: "requête conversion",
+    intent: "Action",
+    signal: "Parcours à simplifier",
+    action: "Rendre l'appel à l'action plus direct.",
+    type: "Conversion",
+  },
 ];
 
-const features = [
-  { icon: <BarChart2 size={18} />, label: "Visualiser votre trafic Google Analytics" },
-  { icon: <Search size={18} />, label: "Analyser vos mots-clés Search Console" },
-  { icon: <Sparkles size={18} />, label: "Obtenir des recommandations SEO par IA" },
-  { icon: <FileDown size={18} />, label: "Exporter vos rapports en CSV et PDF" },
+const topPages = [
+  { title: "Accueil", path: "/", focus: "Entrée principale", note: "Rendre la proposition plus claire" },
+  { title: "Services", path: "/services", focus: "Découverte de l'offre", note: "Renforcer les liens internes" },
+  { title: "Tarifs", path: "/tarifs", focus: "Décision", note: "Ajouter une FAQ et des réassurances" },
+  { title: "Blog", path: "/blog", focus: "Contenu éditorial", note: "Optimiser title et meta" },
+  { title: "Contact", path: "/contact", focus: "Conversion", note: "Simplifier le formulaire" },
 ];
 
-// ─── STYLES ──────────────────────────────────────────────────────────────────
+const priorityActions = [
+  {
+    title: "Clarifier une requête prioritaire",
+    source: "Search Console",
+    priority: "Haute",
+    text: "Réécrire le title et la meta description pour mieux refléter l'intention de recherche.",
+  },
+  {
+    title: "Optimiser la page Services",
+    source: "Analytics",
+    priority: "Moyenne",
+    text: "Ajouter des liens internes, une section questions fréquentes et un parcours de lecture plus fluide.",
+  },
+  {
+    title: "Renforcer le contenu de conversion",
+    source: "IA SEO",
+    priority: "Moyenne",
+    text: "Clarifier l'offre, ajouter des exemples clients, des bénéfices concrets et des appels à l'action.",
+  },
+];
+
+const videoSteps = [
+  {
+    title: "Connecter les données",
+    text: "Le dashboard vérifie Google Analytics, Search Console et le site actif avant d'afficher les métriques.",
+    metric: "Sources prêtes",
+  },
+  {
+    title: "Lire les priorités",
+    text: "Les actions importantes remontent automatiquement : extrait à améliorer, page à optimiser ou contenu à renforcer.",
+    metric: "Priorités détectées",
+  },
+  {
+    title: "Suivre les priorités",
+    text: "La synthèse SEO rassemble technique, contenu, visibilité et trafic pour guider les prochaines actions.",
+    metric: "Synthèse prête",
+  },
+  {
+    title: "Passer à l'action",
+    text: "Une correction IA peut être copiée ou envoyée vers GitHub via une branche et une Pull Request.",
+    metric: "PR prête",
+  },
+];
+
 const S = {
   page: {
     minHeight: "100vh",
     background: "var(--bg-primary)",
-    paddingTop: "80px",
+    color: "var(--text-primary)",
+    padding: "96px 24px 48px",
     fontFamily: "'Segoe UI', sans-serif",
   },
-  banner: {
-    background: "linear-gradient(90deg, #4f46e5, #7c3aed)",
-    color: "#fff",
-    padding: "11px 20px",
-    textAlign: "center",
-    fontSize: "13px",
-    fontWeight: "500",
-    letterSpacing: "0.3px",
-    display: "flex",
-    alignItems: "center",
-    justifyContent: "center",
-    gap: "8px",
-  },
   container: {
-    maxWidth: "1100px",
+    maxWidth: "1200px",
     margin: "0 auto",
-    padding: "32px 24px 60px",
   },
-  heroCard: {
-    background: "var(--bg-secondary)",
-    borderRadius: "20px",
-    padding: "36px 40px",
-    marginBottom: "24px",
-    border: "1px solid var(--border)",
-    display: "grid",
-    gridTemplateColumns: "1fr auto",
-    gap: "32px",
-    alignItems: "center",
-  },
-  heroTitle: {
-    fontSize: "26px",
-    fontWeight: "700",
-    color: "var(--text-primary)",
-    marginBottom: "8px",
-    lineHeight: "1.3",
-  },
-  heroAccent: {
-    color: "#6366f1",
-  },
-  heroSub: {
-    fontSize: "15px",
-    color: "var(--text-secondary)",
-    marginBottom: "24px",
-    lineHeight: "1.6",
-  },
-  featureList: {
-    listStyle: "none",
-    padding: 0,
-    margin: "0 0 28px",
-    display: "grid",
-    gridTemplateColumns: "1fr 1fr",
-    gap: "10px",
-  },
-  featureItem: {
+  topBar: {
     display: "flex",
+    justifyContent: "space-between",
     alignItems: "center",
-    gap: "10px",
-    fontSize: "14px",
-    color: "var(--text-secondary)",
-  },
-  featureIcon: {
-    color: "#6366f1",
-    flexShrink: 0,
-  },
-  ctaRow: {
-    display: "flex",
-    gap: "12px",
+    gap: "16px",
     flexWrap: "wrap",
+    marginBottom: "18px",
   },
-  ctaButton: {
+  pageTitle: {
+    margin: 0,
+    fontSize: "28px",
+    fontWeight: "800",
+  },
+  subtitle: {
+    margin: "6px 0 0",
+    color: "var(--text-secondary)",
+    fontSize: "14px",
+    lineHeight: "1.5",
+  },
+  pill: {
     display: "inline-flex",
     alignItems: "center",
     gap: "8px",
-    background: "#6366f1",
+    padding: "9px 12px",
+    borderRadius: "999px",
+    background: "#eef2ff",
+    color: "#4f46e5",
+    fontSize: "13px",
+    fontWeight: "800",
+  },
+  actionRow: {
+    display: "flex",
+    gap: "10px",
+    flexWrap: "wrap",
+    marginBottom: "18px",
+  },
+  primaryLink: {
+    display: "inline-flex",
+    alignItems: "center",
+    gap: "8px",
+    padding: "11px 16px",
+    borderRadius: "9px",
+    background: "var(--accent)",
     color: "#fff",
-    padding: "11px 24px",
-    borderRadius: "10px",
     textDecoration: "none",
-    fontWeight: "600",
+    fontWeight: "800",
     fontSize: "14px",
-    transition: "opacity 0.2s",
   },
   secondaryButton: {
     display: "inline-flex",
     alignItems: "center",
     gap: "8px",
-    background: "transparent",
-    color: "#6366f1",
-    padding: "11px 24px",
-    borderRadius: "10px",
-    textDecoration: "none",
-    fontWeight: "600",
-    fontSize: "14px",
-    border: "1.5px solid #6366f1",
-    transition: "all 0.2s",
-  },
-  statsRow: {
-    display: "grid",
-    gridTemplateColumns: "repeat(3, 1fr)",
-    gap: "12px",
-    marginBottom: "24px",
-  },
-  statCard: {
-    background: "var(--bg-secondary)",
+    padding: "11px 16px",
+    borderRadius: "9px",
     border: "1px solid var(--border)",
+    background: "var(--bg-secondary)",
+    color: "var(--text-primary)",
+    fontWeight: "800",
+    fontSize: "14px",
+    cursor: "pointer",
+  },
+  videoLayout: {
+    display: "grid",
+    gridTemplateColumns: "minmax(0, 1.5fr) minmax(260px, 0.8fr)",
+    gap: "18px",
+    alignItems: "stretch",
+  },
+  videoFrame: {
+    position: "relative",
+    minHeight: "330px",
     borderRadius: "14px",
-    padding: "20px 24px",
-    textAlign: "center",
+    overflow: "hidden",
+    background: "linear-gradient(135deg, #0f172a 0%, #1e293b 100%)",
+    border: "1px solid rgba(255,255,255,0.12)",
+    padding: "22px",
+    color: "#e2e8f0",
   },
-  statValue: {
-    fontSize: "28px",
-    fontWeight: "700",
-    color: "#6366f1",
-    marginBottom: "4px",
+  videoTopBar: {
+    display: "flex",
+    justifyContent: "space-between",
+    alignItems: "center",
+    gap: "12px",
+    marginBottom: "20px",
   },
-  statLabel: {
-    fontSize: "13px",
-    color: "var(--text-secondary)",
+  videoWindowDots: {
+    display: "flex",
+    gap: "6px",
+  },
+  videoDot: {
+    width: "9px",
+    height: "9px",
+    borderRadius: "999px",
+    background: "#64748b",
+  },
+  videoMainGrid: {
+    display: "grid",
+    gridTemplateColumns: "1fr 1fr",
+    gap: "14px",
+  },
+  videoPanel: {
+    borderRadius: "12px",
+    background: "rgba(255,255,255,0.08)",
+    border: "1px solid rgba(255,255,255,0.1)",
+    padding: "16px",
+  },
+  videoMetric: {
+    margin: "8px 0 0",
+    fontSize: "34px",
+    fontWeight: "900",
+    color: "#a5b4fc",
+  },
+  videoStepList: {
+    display: "grid",
+    gap: "10px",
+  },
+  videoStep: {
+    width: "100%",
+    textAlign: "left",
+    border: "1px solid var(--border)",
+    borderRadius: "10px",
+    padding: "12px",
+    background: "var(--bg-primary)",
+    color: "var(--text-primary)",
+    cursor: "pointer",
+  },
+  activeVideoStep: {
+    borderColor: "#6366f1",
+    background: "#eef2ff",
+    color: "#312e81",
+  },
+  videoProgressTrack: {
+    height: "7px",
+    borderRadius: "999px",
+    background: "rgba(255,255,255,0.12)",
+    overflow: "hidden",
+    marginTop: "20px",
+  },
+  videoProgress: {
+    height: "100%",
+    borderRadius: "999px",
+    background: "#818cf8",
+    transition: "width 0.3s ease",
   },
   card: {
     background: "var(--bg-secondary)",
-    borderRadius: "16px",
-    padding: "28px 32px",
-    marginBottom: "24px",
     border: "1px solid var(--border)",
+    borderRadius: "14px",
+    padding: "20px",
+    marginBottom: "18px",
+    boxShadow: "var(--card-shadow)",
   },
-  cardTitle: {
-    fontSize: "18px",
-    fontWeight: "600",
+  grid: {
+    display: "grid",
+    gridTemplateColumns: "repeat(auto-fit, minmax(210px, 1fr))",
+    gap: "14px",
+    marginBottom: "18px",
+  },
+  metricCard: {
+    background: "var(--bg-secondary)",
+    border: "1px solid var(--border)",
+    borderRadius: "14px",
+    padding: "18px",
+  },
+  metricLabel: {
+    margin: 0,
+    color: "var(--text-secondary)",
+    fontSize: "13px",
+    fontWeight: "700",
+  },
+  metricValue: {
+    margin: "8px 0 0",
     color: "var(--text-primary)",
-    marginBottom: "20px",
-    display: "flex",
-    alignItems: "center",
-    gap: "10px",
+    fontSize: "28px",
+    fontWeight: "800",
   },
-  cardTitleIcon: {
-    color: "#6366f1",
+  trend: {
+    display: "inline-flex",
+    marginTop: "10px",
+    padding: "5px 8px",
+    borderRadius: "999px",
+    background: "#d1fae5",
+    color: "#065f46",
+    fontSize: "12px",
+    fontWeight: "800",
+  },
+  sectionHead: {
+    display: "flex",
+    justifyContent: "space-between",
+    alignItems: "center",
+    gap: "12px",
+    flexWrap: "wrap",
+    marginBottom: "16px",
+  },
+  title: {
+    margin: 0,
+    color: "var(--text-primary)",
+    fontSize: "18px",
+    fontWeight: "800",
+  },
+  sectionHint: {
+    margin: "5px 0 0",
+    color: "var(--text-secondary)",
+    fontSize: "13px",
+  },
+  setupGrid: {
+    display: "grid",
+    gridTemplateColumns: "repeat(auto-fit, minmax(190px, 1fr))",
+    gap: "12px",
+  },
+  setupItem: {
+    background: "var(--bg-primary)",
+    border: "1px solid var(--border)",
+    borderRadius: "10px",
+    padding: "14px",
+  },
+  status: {
+    display: "inline-flex",
+    padding: "6px 9px",
+    borderRadius: "999px",
+    background: "#d1fae5",
+    color: "#065f46",
+    fontSize: "12px",
+    fontWeight: "800",
+  },
+  priorityGrid: {
+    display: "grid",
+    gridTemplateColumns: "repeat(auto-fit, minmax(250px, 1fr))",
+    gap: "12px",
+  },
+  priorityCard: {
+    background: "var(--bg-primary)",
+    border: "1px solid var(--border)",
+    borderRadius: "12px",
+    padding: "16px",
+  },
+  badge: {
+    display: "inline-flex",
+    padding: "6px 9px",
+    borderRadius: "999px",
+    background: "#fee2e2",
+    color: "#dc2626",
+    fontSize: "12px",
+    fontWeight: "800",
+  },
+  tableWrap: {
+    overflowX: "auto",
   },
   table: {
     width: "100%",
+    minWidth: "680px",
     borderCollapse: "collapse",
   },
   th: {
-    padding: "11px 14px",
+    padding: "12px",
     textAlign: "left",
+    borderBottom: "2px solid var(--border)",
     color: "var(--text-secondary)",
     fontSize: "12px",
-    fontWeight: "600",
     textTransform: "uppercase",
-    letterSpacing: "0.5px",
-    borderBottom: "2px solid var(--border)",
   },
   td: {
-    padding: "12px 14px",
+    padding: "12px",
     borderBottom: "1px solid var(--border)",
     color: "var(--text-primary)",
     fontSize: "14px",
   },
-  positionBadge: (pos) => ({
-    display: "inline-block",
-    padding: "3px 10px",
-    borderRadius: "20px",
-    fontSize: "12px",
-    fontWeight: "600",
-    background: pos <= 5 ? "#d1fae5" : pos <= 10 ? "#fef3c7" : "#fee2e2",
-    color: pos <= 5 ? "#065f46" : pos <= 10 ? "#92400e" : "#991b1b",
-  }),
-  ctaBottom: {
-    background: "linear-gradient(135deg, #4f46e5 0%, #7c3aed 100%)",
-    borderRadius: "20px",
-    padding: "40px",
-    textAlign: "center",
-    color: "#fff",
-    marginBottom: "24px",
-  },
-  ctaBottomTitle: {
-    fontSize: "22px",
-    fontWeight: "700",
-    marginBottom: "10px",
-  },
-  ctaBottomSub: {
-    fontSize: "15px",
-    opacity: 0.85,
-    marginBottom: "28px",
-  },
-  ctaWhiteButton: {
-    display: "inline-flex",
-    alignItems: "center",
-    gap: "8px",
-    background: "#fff",
-    color: "#4f46e5",
-    padding: "12px 28px",
-    borderRadius: "10px",
-    textDecoration: "none",
-    fontWeight: "700",
-    fontSize: "15px",
-  },
 };
 
-// ─── COMPOSANT ───────────────────────────────────────────────────────────────
 function Demo() {
-  const totalUsers = demoGaData.reduce((s, d) => s + d.users, 0);
-  const totalViews = demoGaData.reduce((s, d) => s + d.views, 0);
-  const avgPosition = (demoSeoData.reduce((s, d) => s + d.position, 0) / demoSeoData.length).toFixed(1);
+  const [range, setRange] = useState("Aperçu complet");
+  const [showUsers, setShowUsers] = useState(true);
+  const [showSessions, setShowSessions] = useState(true);
+  const [showViews, setShowViews] = useState(true);
+  const [isPlaying, setIsPlaying] = useState(true);
+  const [activeStep, setActiveStep] = useState(0);
+
+  const visibleTraffic = useMemo(
+    () => (range === "Aperçu court" ? trafficData.slice(-7) : trafficData),
+    [range]
+  );
+
+  const metrics = [
+    {
+      label: "Audience",
+      value: "Données à connecter",
+      trend: "Aperçu local",
+    },
+    {
+      label: "Parcours",
+      value: "Lecture disponible",
+      trend: "Démo",
+    },
+    {
+      label: "Pages clés",
+      value: "Priorités suggérées",
+      trend: "IA",
+    },
+    {
+      label: "Visibilité",
+      value: "Signal illustratif",
+      trend: "À valider",
+    },
+  ];
+  const currentVideoStep = videoSteps[activeStep];
+
+  useEffect(() => {
+    if (!isPlaying) return undefined;
+
+    const timer = window.setInterval(() => {
+      setActiveStep((step) => (step + 1) % videoSteps.length);
+    }, 2800);
+
+    return () => window.clearInterval(timer);
+  }, [isPlaying]);
 
   return (
     <div style={S.page}>
-
-      {/* Bannière */}
-      <div style={S.banner}>
-        <Sparkles size={14} />
-        MODE DÉMO — Explorez toutes les fonctionnalités sans inscription
-      </div>
-
       <div style={S.container}>
-
-        {/* Hero */}
-        <div style={S.heroCard}>
+        <div style={S.topBar}>
           <div>
-            <h2 style={S.heroTitle}>
-              Bienvenue dans la démo{" "}
-              <span style={S.heroAccent}>SEOmind</span>
-            </h2>
-            <p style={S.heroSub}>
-              Analysez votre trafic, suivez vos mots-clés et obtenez des recommandations
-              SEO intelligentes — le tout depuis un seul tableau de bord.
+            <h1 style={S.pageTitle}>Dashboard de démonstration</h1>
+            <p style={S.subtitle}>
+              Aperçu général du parcours SeoMind avec données d'exemple,
+              recommandations IA, suivi SEO et workflow de correction.
             </p>
-            <ul style={S.featureList}>
-              {features.map(({ icon, label }) => (
-                <li key={label} style={S.featureItem}>
-                  <span style={S.featureIcon}>{icon}</span>
-                  {label}
-                </li>
+            </div>
+        </div>
+
+        <div style={S.actionRow}>
+          <Link to="/register" style={S.primaryLink}>
+            <CheckCircle2 size={17} />
+            Créer un compte
+          </Link>
+          <button type="button" style={S.secondaryButton}>
+            <Download size={17} />
+            Export PDF exemple
+          </button>
+          <button type="button" style={S.secondaryButton}>
+            <GitPullRequest size={17} />
+            Pull Request SEO
+          </button>
+        </div>
+
+        <div style={S.card}>
+          <div style={S.sectionHead}>
+            <div>
+              <h2 style={S.title}>Présentation vidéo du dashboard</h2>
+              <p style={S.sectionHint}>
+                Une démo animée qui montre le parcours principal sans spécialiser le site dans un secteur.
+              </p>
+            </div>
+            <button
+              type="button"
+              style={S.secondaryButton}
+              onClick={() => setIsPlaying((value) => !value)}
+            >
+              {isPlaying ? <Pause size={16} /> : <Play size={16} />}
+              {isPlaying ? "Pause" : "Lire"}
+            </button>
+          </div>
+
+          <div style={S.videoLayout}>
+            <div style={S.videoFrame}>
+              <div style={S.videoTopBar}>
+                <div style={S.videoWindowDots}>
+                  <span style={{ ...S.videoDot, background: "#ef4444" }} />
+                  <span style={{ ...S.videoDot, background: "#f59e0b" }} />
+                  <span style={{ ...S.videoDot, background: "#10b981" }} />
+                </div>
+                <span style={{ fontSize: 12, color: "#94a3b8", fontWeight: 800 }}>
+                  SEOmind / Dashboard
+                </span>
+              </div>
+
+              <div style={S.videoMainGrid}>
+                <div style={S.videoPanel}>
+                  <p style={{ margin: 0, color: "#94a3b8", fontSize: 13 }}>
+                    Étape active
+                  </p>
+                  <h3 style={{ margin: "10px 0 8px", fontSize: 24 }}>
+                    {currentVideoStep.title}
+                  </h3>
+                  <p style={{ margin: 0, color: "#cbd5e1", lineHeight: 1.55 }}>
+                    {currentVideoStep.text}
+                  </p>
+                  <p style={S.videoMetric}>{currentVideoStep.metric}</p>
+                </div>
+
+                <div style={S.videoPanel}>
+                  <p style={{ margin: 0, color: "#94a3b8", fontSize: 13 }}>
+                    Aperçu dashboard
+                  </p>
+                  <div style={{ display: "grid", gap: 10, marginTop: 14 }}>
+                    {[
+                      ["Diagnostic SEO", "synthèse prête"],
+                      ["Trafic", "à connecter"],
+                      ["Extrait à améliorer", "requête prioritaire"],
+                      ["GitHub", "branche prête"],
+                    ].map(([label, value], index) => (
+                      <div
+                        key={label}
+                        style={{
+                          display: "flex",
+                          justifyContent: "space-between",
+                          gap: 12,
+                          padding: "11px 12px",
+                          borderRadius: 10,
+                          background:
+                            index === activeStep
+                              ? "rgba(129,140,248,0.24)"
+                              : "rgba(255,255,255,0.07)",
+                        }}
+                      >
+                        <span>{label}</span>
+                        <strong>{value}</strong>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              </div>
+
+              <div style={S.videoProgressTrack}>
+                <div
+                  style={{
+                    ...S.videoProgress,
+                    width: `${((activeStep + 1) / videoSteps.length) * 100}%`,
+                  }}
+                />
+              </div>
+            </div>
+
+            <div style={S.videoStepList}>
+              {videoSteps.map((step, index) => (
+                <button
+                  key={step.title}
+                  type="button"
+                  style={{
+                    ...S.videoStep,
+                    ...(index === activeStep ? S.activeVideoStep : {}),
+                  }}
+                  onClick={() => {
+                    setActiveStep(index);
+                    setIsPlaying(false);
+                  }}
+                >
+                  <strong>{step.title}</strong>
+                  <p style={{ margin: "5px 0 0", color: "inherit", opacity: 0.76 }}>
+                    {step.metric}
+                  </p>
+                </button>
               ))}
-            </ul>
-            <div style={S.ctaRow}>
-              <Link to="/register" style={S.ctaButton}>
-                Créer un compte
-                <ArrowRight size={16} />
-              </Link>
-              <Link to="/login" style={S.secondaryButton}>
-                Déjà un compte ?
-              </Link>
             </div>
           </div>
-          <div style={{ textAlign: "center" }}>
-            <TrendingUp size={96} color="#6366f1" strokeWidth={1} opacity={0.15} />
-          </div>
         </div>
 
-        {/* KPI */}
-        <div style={S.statsRow}>
-          <div style={S.statCard}>
-            <div style={S.statValue}>{totalUsers}</div>
-            <div style={S.statLabel}>Utilisateurs (7 jours)</div>
-          </div>
-          <div style={S.statCard}>
-            <div style={S.statValue}>{totalViews}</div>
-            <div style={S.statLabel}>Pages vues (7 jours)</div>
-          </div>
-          <div style={S.statCard}>
-            <div style={S.statValue}>{avgPosition}</div>
-            <div style={S.statLabel}>Position moyenne Google</div>
-          </div>
-        </div>
-
-        {/* Graphique trafic */}
         <div style={S.card}>
-          <h3 style={S.cardTitle}>
-            <span style={S.cardTitleIcon}><BarChart2 size={20} /></span>
-            Évolution du trafic (exemple)
-          </h3>
-          <ResponsiveContainer width="100%" height={280}>
-            <AreaChart data={demoGaData} margin={{ top: 5, right: 20, left: 0, bottom: 5 }}>
-              <defs>
-                {[
-                  { id: "u", color: "#6366f1" },
-                  { id: "s", color: "#10b981" },
-                  { id: "v", color: "#f59e0b" },
-                ].map(({ id, color }) => (
-                  <linearGradient key={id} id={id} x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="5%" stopColor={color} stopOpacity={0.25} />
-                    <stop offset="95%" stopColor={color} stopOpacity={0} />
-                  </linearGradient>
-                ))}
-              </defs>
-              <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" />
-              <XAxis dataKey="date" stroke="var(--text-secondary)" tick={{ fill: "var(--text-secondary)", fontSize: 12 }} />
-              <YAxis stroke="var(--text-secondary)" tick={{ fill: "var(--text-secondary)", fontSize: 12 }} />
-              <Tooltip
-                contentStyle={{
-                  backgroundColor: "var(--bg-secondary)",
-                  borderColor: "var(--border)",
-                  borderRadius: "8px",
-                  color: "var(--text-primary)",
-                }}
-                formatter={(value, name) => {
-                  const labels = { users: "Utilisateurs", sessions: "Sessions", views: "Pages vues" };
-                  return [value, labels[name] || name];
-                }}
-              />
-              <Legend
-                wrapperStyle={{ color: "var(--text-primary)", fontSize: "13px" }}
-                formatter={(v) => ({ users: "Utilisateurs", sessions: "Sessions", views: "Pages vues" }[v] || v)}
-              />
-              <Area type="monotone" dataKey="users" stroke="#6366f1" strokeWidth={2} fill="url(#u)" dot={{ r: 3 }} />
-              <Area type="monotone" dataKey="sessions" stroke="#10b981" strokeWidth={2} fill="url(#s)" dot={{ r: 3 }} />
-              <Area type="monotone" dataKey="views" stroke="#f59e0b" strokeWidth={2} fill="url(#v)" dot={{ r: 3 }} />
-            </AreaChart>
-          </ResponsiveContainer>
-        </div>
-
-        {/* Tableau mots-clés */}
-        <div style={S.card}>
-          <h3 style={S.cardTitle}>
-            <span style={S.cardTitleIcon}><Search size={20} /></span>
-            Mots-clés SEO (exemple)
-          </h3>
-          <div style={{ overflowX: "auto" }}>
-            <table style={S.table}>
-              <thead>
-                <tr>
-                  {["Mot-clé", "Clics", "Impressions", "CTR", "Position"].map((h) => (
-                    <th key={h} style={S.th}>{h}</th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody>
-                {demoSeoData.map((row, i) => (
-                  <tr key={i}>
-                    <td style={{ ...S.td, fontWeight: "500" }}>{row.keyword}</td>
-                    <td style={S.td}>{row.clicks}</td>
-                    <td style={S.td}>{row.impressions}</td>
-                    <td style={S.td}>{(row.ctr * 100).toFixed(1)}%</td>
-                    <td style={S.td}>
-                      <span style={S.positionBadge(row.position)}>{row.position}</span>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+          <div style={S.sectionHead}>
+            <div>
+              <h2 style={S.title}>État de configuration</h2>
+              <p style={S.sectionHint}>Ce que l'utilisateur voit après connexion Google.</p>
+            </div>
           </div>
-        </div>
-
-        {/* CTA bas de page */}
-        <div style={S.ctaBottom}>
-          <div style={S.ctaBottomTitle}>Prêt à analyser vos vraies données ?</div>
-          <div style={S.ctaBottomSub}>
-            Connectez Google Analytics et Search Console pour des recommandations personnalisées.
+          <div style={S.setupGrid}>
+            {["Google connecté", "Analytics actif", "Search Console actif", "Site sélectionné"].map(
+              (item) => (
+                <div key={item} style={S.setupItem}>
+                  <span style={S.status}>Prêt</span>
+                  <p style={{ margin: "10px 0 0", fontWeight: 800 }}>{item}</p>
+                </div>
+              )
+            )}
           </div>
-          <Link to="/register" style={S.ctaWhiteButton}>
-            <CheckCircle2 size={18} />
-            Créer un compte gratuitement
-          </Link>
+
+        
+          
+            <div style={S.priorityCard}>
+              <span style={{ ...S.status, background: "#d1fae5", color: "#065f46" }}>GitHub prêt</span>
+              <h3 style={{ margin: "12px 0 8px", fontSize: 16 }}>Branche proposée</h3>
+            </div>
+  
         </div>
 
-      </div>
-    </div>
-  );
+        </div>
+        </div>
+    );
 }
 
 export default Demo;
