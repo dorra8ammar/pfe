@@ -1,7 +1,7 @@
-import { Routes, Route } from "react-router-dom";
+import { Routes, Route, useLocation } from "react-router-dom";
 import { Toaster } from "react-hot-toast";
 import Navbar from "./components/Navbar";
-
+import Profile from "./pages/Profile";
 import Home from "./pages/Home";
 import Login from "./pages/Login";
 import Register from "./pages/Register";
@@ -10,13 +10,17 @@ import ResetPassword from "./pages/ResetPassword";
 import Dashboard from "./pages/Dashboard";
 import AIRecommendations from "./pages/AIRecommendations";
 import AdminDashboard from "./pages/AdminDashboard";
+import GitHubConnected from "./pages/GitHubConnected";
 import Demo from "./pages/Demo";
 import ProtectedRoute from "./components/ProtectedRoute";
 
 function App() {
+  const location = useLocation();
+  const hideNavbar = location.pathname === "/github-connected";
+
   return (
     <>
-      <Navbar />
+      {!hideNavbar && <Navbar />}
 
       <Toaster
         position="top-right"
@@ -45,6 +49,7 @@ function App() {
       />
 
       <Routes>
+        <Route path="/profile" element={<Profile />} />
         <Route path="/" element={<Home />} />
         <Route path="/login" element={<Login />} />
         <Route path="/register" element={<Register />} />
@@ -88,6 +93,7 @@ function App() {
         />
 
         <Route path="/demo" element={<Demo />} />
+        <Route path="/github-connected" element={<GitHubConnected />} />
       </Routes>
     </>
   );

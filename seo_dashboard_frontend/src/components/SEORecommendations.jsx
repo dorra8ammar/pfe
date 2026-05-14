@@ -1,6 +1,9 @@
-import { useEffect, useState } from "react";
+ import { useEffect, useState } from "react";
 import api from "../services/api";
 import toast from "react-hot-toast";
+
+const GITHUB_CONNECTED_MESSAGE = "SEOMIND_GITHUB_CONNECTED";
+const GITHUB_CONNECTED_STORAGE_KEY = "seomind_github_connected_at";
 
 const priorityConfig = {
   high: { label: "Priorité haute", color: "#dc2626", bg: "#fee2e2" },
@@ -126,6 +129,7 @@ function SEORecommendations({ websiteId, token }) {
   const [selectedRepo, setSelectedRepo] = useState("");
   const [selectedBranch, setSelectedBranch] = useState("");
   const [filePath, setFilePath] = useState("");
+  const [connectingGithub, setConnectingGithub] = useState(false);
   const [loadingGithub, setLoadingGithub] = useState(false);
 
   const authHeaders = {
@@ -158,6 +162,7 @@ function SEORecommendations({ websiteId, token }) {
       selected_variant_index: 0,
       generated_message: res.data.message || "",
       needs_fix: backendNeedsFix && realVariants.length > 0,
+      target_file: res.data.target_file,
     };
   };
 
@@ -242,6 +247,28 @@ function SEORecommendations({ websiteId, token }) {
     fetchRecommendations();
   }, [websiteId]);
 
+  useEffect(() => {
+  const savedPanel = localStorage.getItem("github_panel_open");
+  const savedRepo = localStorage.getItem("github_selected_repo");
+  const savedBranch = localStorage.getItem("github_selected_branch");
+
+  if (savedPanel !== null) {
+    setShowGithubPanel(Number(savedPanel));
+  }
+
+  if (savedRepo) {
+    setSelectedRepo(savedRepo);
+  }
+
+  if (savedBranch) {
+    setSelectedBranch(savedBranch);
+  }
+
+  localStorage.removeItem("github_panel_open");
+  localStorage.removeItem("github_selected_repo");
+  localStorage.removeItem("github_selected_branch");
+}, []);
+
   const handleRegenerate = async (recommendation, index) => {
     setLoadingFixId(index);
 
@@ -292,20 +319,52 @@ function SEORecommendations({ websiteId, token }) {
     }
   };
 const connectGithub = async () => {
+  let popup = null;
+
   try {
-    localStorage.setItem("github_return_path", window.location.pathname);
+    setConnectingGithub(true);
+    popup = window.open(
+      "",
+      "seomind_github_oauth",
+      "width=640,height=760,left=120,top=80"
+    );
+
+    if (!popup) {
+      setConnectingGithub(false);
+      toast.error("Autorisez la fenêtre GitHub pour continuer la connexion.");
+      return;
+    }
+
+    localStorage.setItem("github_panel_open", showGithubPanel);
+    localStorage.setItem("github_selected_repo", selectedRepo);
+    localStorage.setItem("github_selected_branch", selectedBranch);
+
     writeAiPageCache(websiteId, {
       recommendations,
       recommendationsUpdatedAt: Date.now(),
     });
 
     const res = await api.get(
-      `/github/login/?next=${encodeURIComponent(window.location.pathname)}`,
+      `/github/login/?next=${encodeURIComponent(
+        "/github-connected"
+      )}`,
       { headers: authHeaders }
     );
 
-    window.location.href = res.data.auth_url;
+    popup.location.href = res.data.auth_url;
+    popup.focus();
+
+    const popupWatcher = window.setInterval(() => {
+      if (popup.closed) {
+        window.clearInterval(popupWatcher);
+        setConnectingGithub(false);
+      }
+    }, 500);
   } catch (error) {
+    if (popup && !popup.closed) {
+      popup.close();
+    }
+    setConnectingGithub(false);
     console.error(error);
     toast.error("Erreur connexion GitHub");
   }
@@ -321,6 +380,35 @@ const connectGithub = async () => {
       toast.error("Connecte GitHub d'abord");
     }
   };
+
+  useEffect(() => {
+    const finishGithubConnection = () => {
+      setConnectingGithub(false);
+      toast.success("GitHub connecté avec succès");
+      loadRepos();
+    };
+
+    const handleGithubConnected = (event) => {
+      if (event.origin !== window.location.origin) return;
+      if (event.data?.type !== GITHUB_CONNECTED_MESSAGE) return;
+
+      finishGithubConnection();
+    };
+
+    const handleGithubStorage = (event) => {
+      if (event.key !== GITHUB_CONNECTED_STORAGE_KEY) return;
+
+      finishGithubConnection();
+    };
+
+    window.addEventListener("message", handleGithubConnected);
+    window.addEventListener("storage", handleGithubStorage);
+
+    return () => {
+      window.removeEventListener("message", handleGithubConnected);
+      window.removeEventListener("storage", handleGithubStorage);
+    };
+  }, []);
 
   const loadBranches = async (fullName) => {
     setSelectedRepo(fullName);
@@ -530,6 +618,12 @@ const connectGithub = async () => {
       flexWrap: "wrap",
       marginBottom: "10px",
     },
+    githubLoading: {
+      margin: "4px 0 12px",
+      color: "var(--text-secondary)",
+      fontSize: "14px",
+      fontWeight: "700",
+    },
     noFixBox: {
       marginTop: "12px",
       padding: "14px 16px",
@@ -607,7 +701,7 @@ const connectGithub = async () => {
               </span>
             </div>
 
-            <p style={styles.description}>
+            <p style={{ ...styles.description, whiteSpace: "pre-line" }}>
               {rec.message || rec.description}
             </p>
 
@@ -660,10 +754,46 @@ const connectGithub = async () => {
               <>
                 <div style={styles.fixBox}>
                   <div style={styles.fixHeader}>
-                    Correction IA générée automatiquement
-                  </div>
+  Correction IA générée automatiquement
 
-                  <pre style={styles.code}>{generatedFix}</pre>
+  {rec.target_file && (
+   <div
+  style={{
+    marginTop: "8px",
+    display: "flex",
+    alignItems: "center",
+    gap: "8px",
+    background: "linear-gradient(90deg, #eef2ff, #f5f3ff)",
+    border: "1px solid #c7d2fe",
+    padding: "8px 12px",
+    borderRadius: "8px",
+    fontSize: "13px",
+    fontWeight: "600",
+    color: "#4338ca",
+  }}
+>
+  <span>Fichier cible :</span>
+  <strong style={{ color: "#1e3a8a" }}>{rec.target_file}</strong>
+</div>
+  )}
+</div>
+
+                  <textarea
+  value={rec.generated_fix}
+  onChange={(e) => {
+    const updated = [...recommendations];
+    updated[index].generated_fix = e.target.value;
+    setRecommendations(updated);
+  }}
+  style={{
+    ...styles.code,
+    width: "100%",
+    minHeight: "120px",
+    resize: "vertical",
+    border: "none",
+    outline: "none",
+  }}
+/>
 
                   <div style={styles.actionRow}>
                     <button
@@ -681,7 +811,7 @@ const connectGithub = async () => {
                         ...styles.btn,
                         borderLeft: "1px solid rgba(255,255,255,0.2)",
                       }}
-                      onClick={() => handleCopy(generatedFix)}
+                      onClick={() => handleCopy(rec.generated_fix)}
                     >
                       Copier
                     </button>
@@ -710,8 +840,18 @@ const connectGithub = async () => {
                     </h4>
 
                     <div style={styles.githubActions}>
-                      <button style={styles.btn} onClick={connectGithub}>
-                        Connecter GitHub
+                      <button
+                        style={{
+                          ...styles.btn,
+                          opacity: connectingGithub ? 0.65 : 1,
+                          cursor: connectingGithub ? "not-allowed" : "pointer",
+                        }}
+                        onClick={connectGithub}
+                        disabled={connectingGithub}
+                      >
+                        {connectingGithub
+                          ? "⏳ Chargement de GitHub..."
+                          : "Connecter GitHub"}
                       </button>
 
                       <button style={styles.btn} onClick={loadRepos}>
@@ -719,6 +859,12 @@ const connectGithub = async () => {
                       </button>
 
                     </div>
+
+                    {connectingGithub && (
+                      <p style={styles.githubLoading}>
+                        ⏳ Chargement de GitHub... gardez cette page ouverte.
+                      </p>
+                    )}
 
                     <select
                       style={styles.input}

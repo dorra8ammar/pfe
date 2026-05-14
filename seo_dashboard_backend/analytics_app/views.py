@@ -1,4 +1,4 @@
-from datetime import date, timedelta, datetime
+from datetime import date, timedelta, datetime, timezone as datetime_timezone
 from urllib.parse import urlencode, urlparse
 import secrets
 import requests
@@ -11,6 +11,10 @@ from django.contrib.auth.tokens import default_token_generator
 from django.core.mail import send_mail
 from django.http import JsonResponse
 from django.shortcuts import redirect
+from django.utils import timezone
+from rest_framework_simplejwt.views import TokenObtainPairView
+from rest_framework_simplejwt.serializers import TokenObtainPairSerializer
+
 from django.utils.encoding import force_bytes
 from django.utils.http import urlsafe_base64_encode
 
@@ -20,9 +24,10 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
 from google.oauth2.credentials import Credentials
+from google.auth.exceptions import RefreshError
 from googleapiclient.discovery import build
+from googleapiclient.errors import HttpError
 from google.auth.transport.requests import Request as GoogleRequest
-
 from .models import Website, Analysis
 from .serializers import WebsiteSerializer
 from accounts.models import GoogleAnalyticsToken
@@ -36,14 +41,11 @@ from .export_utils import (
 )
 
 oauth_states = {}
-
 GOOGLE_ANALYTICS_SCOPE = "https://www.googleapis.com/auth/analytics.readonly"
-GOOGLE_ANALYTICS_ADMIN_SCOPE = "https://www.googleapis.com/auth/analytics.manage.users.readonly"
 GOOGLE_SEARCH_CONSOLE_SCOPE = "https://www.googleapis.com/auth/webmasters.readonly"
 
 GOOGLE_SCOPES = [
     GOOGLE_ANALYTICS_SCOPE,
-    GOOGLE_ANALYTICS_ADMIN_SCOPE,
     GOOGLE_SEARCH_CONSOLE_SCOPE,
 ]
 GOOGLE_TOKEN_URI = "https://oauth2.googleapis.com/token"
@@ -71,10 +73,18 @@ def normalize_site_url(site_url: str) -> str:
 
 
 def get_token_object_for_user(user):
-    try:
-        return GoogleAnalyticsToken.objects.get(user=user)
-    except GoogleAnalyticsToken.DoesNotExist:
-        return None
+    return GoogleAnalyticsToken.objects.filter(user=user).first()
+
+
+def clear_google_token_for_user(user):
+    GoogleAnalyticsToken.objects.filter(user=user).delete()
+
+
+def get_google_credentials_expiry(token_obj):
+    expiry = token_obj.expiry
+    if expiry and timezone.is_aware(expiry):
+        return expiry.astimezone(datetime_timezone.utc).replace(tzinfo=None)
+    return expiry
 
 
 def build_google_credentials(user):
@@ -89,6 +99,7 @@ def build_google_credentials(user):
         client_id=settings.GOOGLE_CLIENT_ID,
         client_secret=settings.GOOGLE_CLIENT_SECRET,
         scopes=GOOGLE_SCOPES,
+        expiry=get_google_credentials_expiry(token_obj),
     )
 
     if credentials.expired and credentials.refresh_token:
@@ -96,6 +107,11 @@ def build_google_credentials(user):
         token_obj.access_token = credentials.token
         if credentials.refresh_token:
             token_obj.refresh_token = credentials.refresh_token
+        if credentials.expiry:
+            token_obj.expiry = timezone.make_aware(
+                credentials.expiry,
+                datetime_timezone.utc,
+            )
         token_obj.save()
 
     return credentials
@@ -247,16 +263,21 @@ def clean_site_name(site_url):
     )
 
     name = domain.split(".")[0]
-    useless_words = ["gamma", "beta", "app", "vercel", "netlify", "site", "web"]
-    parts = [part for part in name.split("-") if part.lower() not in useless_words]
 
+    # mots inutiles + suffixes techniques
+    useless_words = ["gamma", "beta", "app", "vercel", "netlify", "site", "web", "xi"]
+
+    parts = [
+        part for part in name.split("-")
+        if part.lower() not in useless_words and len(part) > 2
+    ]
+
+    # fallback si tout est supprimé
     if not parts:
-        parts = [domain.split(".")[0]]
+        parts = [name]
 
     cleaned_name = " ".join(word.capitalize() for word in parts)
     return cleaned_name.strip()
-
-
 def infer_business_label(site_name: str, site_url: str) -> str:
     text = f"{site_name} {site_url}".lower()
     if "gym" in text or "fitness" in text or "sport" in text or "musculation" in text:
@@ -468,16 +489,20 @@ def generate_generic_variants(site_name: str):
         f"<!-- Renforcez le contenu SEO de {site_name} avec des mots-cles, des liens internes et un appel a l'action. -->",
     ]
 
-
-def generate_simple_correction(title, description, site_url):
+def generate_simple_correction(title, description, site_url, rec_type=""):
     site_name = clean_site_name(site_url)
     business_label = infer_business_label(site_name, site_url)
 
     title_lower = (title or "").lower()
     description_lower = (description or "").lower()
+    rec_type = (rec_type or "").lower()
     terms = extract_related_terms(description or "")
 
-    # 🔴 PRIORITÉ 1 : PAS DE CODE → CONSEIL
+    try:
+        response = requests.get(site_url, timeout=5)
+        is_nextjs = "__NEXT_DATA__" in response.text or "/_next/" in response.text
+    except Exception:
+        is_nextjs = False
 
     if "pagespeed" in title_lower or "performance" in title_lower:
         return {
@@ -496,7 +521,20 @@ def generate_simple_correction(title, description, site_url):
         }
 
     # 🟢 TITRE
-    if "titre" in title_lower or "title" in title_lower:
+    if rec_type == "title" or "titre" in title_lower or "title" in title_lower:
+        if is_nextjs:
+            return {
+                "type": "title",
+                "needs_fix": True,
+                "code": f'title: "{site_name} | {business_label}",',
+                "variants": [
+                    f'title: "{site_name} | {business_label}",',
+                    f'title: "{site_name} - Coaching, fitness et musculation en Tunisie",',
+                    f'title: "{site_name} | Fitness, bien-être et musculation à Sousse",',
+                ],
+                "message": "Ajoutez cette ligne dans le bloc metadata existant",
+            }
+
         return build_correction_payload(
             "title",
             True,
@@ -505,7 +543,20 @@ def generate_simple_correction(title, description, site_url):
         )
 
     # 🟢 META
-    if "meta" in title_lower:
+    if rec_type == "meta" or "meta" in title_lower:
+        if is_nextjs:
+            return {
+                "type": "meta",
+                "needs_fix": True,
+                "code": f'description: "{site_name} vous accueille dans un espace dédié au fitness, au bien-être et à la performance sportive.",',
+                "variants": [
+                    f'description: "Découvrez {site_name}, une salle de sport moderne en Tunisie. Coaching, fitness, musculation et bien-être.",',
+                    f'description: "{site_name} vous accompagne dans vos objectifs fitness, musculation et bien-être en Tunisie.",',
+                    f'description: "Rejoignez {site_name} pour profiter d’un espace fitness moderne, d’un coaching personnalisé et d’un cadre motivant.",',
+                ],
+                "message": "Ajoutez cette ligne dans le bloc metadata existant",
+            }
+
         return build_correction_payload(
             "meta",
             True,
@@ -514,7 +565,7 @@ def generate_simple_correction(title, description, site_url):
         )
 
     # 🟢 H1
-    if "h1" in title_lower:
+    if rec_type == "h1" or "h1" in title_lower:
         return build_correction_payload(
             "heading",
             True,
@@ -581,7 +632,7 @@ def generate_simple_correction(title, description, site_url):
             "Ajoutez des liens internes",
         )
 
-    # 🟢 PERFORMANCE (temps réponse)
+    # 🟢 PERFORMANCE
     if "temps de réponse" in title_lower:
         if "rapide" in description_lower:
             return {
@@ -598,18 +649,33 @@ def generate_simple_correction(title, description, site_url):
             "Optimisez la vitesse",
         )
 
-    # 🔵 PAR DÉFAUT
     return build_correction_payload(
         "generic",
         True,
         generate_generic_variants(site_name),
         "Suggestion SEO générée",
     )
-
 # =========================================================
 # WEBSITE
 # =========================================================
+class EmailTokenObtainPairSerializer(TokenObtainPairSerializer):
+    def validate(self, attrs):
+        email = attrs.get("username")
 
+        users = User.objects.filter(email__iexact=email, is_active=True)
+
+        if users.exists():
+            if users.count() > 1:
+                raise Exception("Plusieurs comptes utilisent cet email. Veuillez utiliser un email unique.")
+            
+            user = users.first()
+            attrs["username"] = user.username
+
+        return super().validate(attrs)
+
+
+class EmailTokenObtainPairView(TokenObtainPairView):
+    serializer_class = EmailTokenObtainPairSerializer
 class WebsiteCreateView(generics.CreateAPIView):
     serializer_class = WebsiteSerializer
     permission_classes = [permissions.IsAuthenticated]
@@ -652,8 +718,27 @@ def auto_fix_recommendation(request, website_id):
 
     title = recommendation.get("title", "")
     description = recommendation.get("message", recommendation.get("description", ""))
+    rec_type = recommendation.get("recommendation_type", "")
 
-    correction = generate_simple_correction(title, description, website.url)
+    correction = generate_simple_correction(title, description, website.url, rec_type)
+
+    # 🔥 Déterminer le fichier cible automatiquement
+    target_file = ""
+
+    if correction["type"] in ["title", "meta"]:
+        target_file = "app/layout.tsx"  # Next.js metadata
+    elif correction["type"] in ["heading"]:
+        target_file = "app/page.tsx"
+    elif correction["type"] == "image":
+        target_file = "fichier contenant l'image (ex: page.tsx ou component)"
+    elif correction["type"] == "content":
+        target_file = "page principale (ex: app/page.tsx)"
+    elif correction["type"] == "links":
+        target_file = "navigation ou footer"
+    elif correction["type"] == "performance":
+        target_file = "layout ou head du projet"
+    else:
+        target_file = "à vérifier selon votre projet"
 
     return Response({
         "success": True,
@@ -662,10 +747,15 @@ def auto_fix_recommendation(request, website_id):
         "correction_code": correction["code"],
         "correction_variants": correction.get("variants", []),
         "needs_fix": correction["needs_fix"],
+
+        # ✅ NOUVEAU
+        "target_file": target_file,
+
+        # ✅ Message UX amélioré
         "suggestion": (
             ""
             if not correction["needs_fix"]
-            else "Pour appliquer cette correction, ajoutez ce code dans votre fichier HTML."
+            else f"Ajoutez ce code dans : {target_file}"
         ),
     })
 
@@ -700,9 +790,32 @@ def google_analytics_login(request):
 def google_analytics_status(request):
     token_obj = get_token_object_for_user(request.user)
 
+    if not token_obj or not token_obj.access_token:
+        return Response({
+            "connected": False,
+            "has_refresh_token": False,
+        })
+
+    try:
+        credentials = build_google_credentials(request.user)
+    except RefreshError:
+        clear_google_token_for_user(request.user)
+        return Response({
+            "connected": False,
+            "has_refresh_token": False,
+            "reconnect_required": True,
+            "error": "Connexion Google expirée. Reconnectez Google Analytics.",
+        })
+    except Exception as e:
+        return Response({
+            "connected": False,
+            "has_refresh_token": bool(token_obj.refresh_token),
+            "error": str(e),
+        })
+
     return Response({
-        "connected": bool(token_obj and token_obj.access_token),
-        "has_refresh_token": bool(token_obj and token_obj.refresh_token),
+        "connected": bool(credentials and credentials.valid),
+        "has_refresh_token": bool(token_obj.refresh_token),
     })
 
 
@@ -742,16 +855,22 @@ def google_analytics_callback(request):
 
     token_obj, created = GoogleAnalyticsToken.objects.get_or_create(user=user)
     token_obj.access_token = token_data.get("access_token")
+    token_obj.token_uri = GOOGLE_TOKEN_URI
+    token_obj.client_id = settings.GOOGLE_CLIENT_ID
+    token_obj.client_secret = settings.GOOGLE_CLIENT_SECRET
+    token_obj.scopes = " ".join(GOOGLE_SCOPES)
 
     refresh_token = token_data.get("refresh_token")
     if refresh_token:
         token_obj.refresh_token = refresh_token
 
+    expires_in = token_data.get("expires_in")
+    if expires_in:
+        token_obj.expiry = timezone.now() + timedelta(seconds=int(expires_in))
+
     token_obj.save()
     oauth_states.pop(state, None)
-
-    return redirect(f"{settings.FRONTEND_URL}/dashboard")
-
+    return redirect(f"{settings.FRONTEND_URL}/dashboard?google=connected")
 
 # =========================================================
 # PROPERTIES
@@ -760,22 +879,39 @@ def google_analytics_callback(request):
 @api_view(["GET"])
 @permission_classes([IsAuthenticated])
 def list_ga_properties(request):
+    # Chaque utilisateur charge les propriétés de son propre compte Google.
     try:
         service = safe_build_service("analyticsadmin", "v1beta", request.user)
         result = service.accountSummaries().list().execute()
 
         properties = []
+
         for account in result.get("accountSummaries", []):
             for prop in account.get("propertySummaries", []):
                 properties.append({
                     "property_id": prop.get("property", "").split("/")[-1],
                     "display_name": prop.get("displayName"),
+                    "source": "google",
                 })
 
-        return JsonResponse(properties, safe=False)
+        return Response(properties)
+
+    except RefreshError:
+        clear_google_token_for_user(request.user)
+
+        return Response(
+            {
+                "error": "Connexion Google expirée. Reconnectez Google Analytics.",
+                "reconnect_required": True,
+            },
+            status=400,
+        )
 
     except Exception as e:
-        return Response({"error": f"Erreur chargement propriétés : {str(e)}"}, status=400)
+        return Response(
+            {"error": f"Erreur chargement propriétés : {str(e)}"},
+            status=400,
+        )
 
 
 # =========================================================
@@ -1689,4 +1825,3 @@ def get_seo_opportunities(request, website_id):
         "count": len(unique_opportunities),
         "opportunities": unique_opportunities
     })
-

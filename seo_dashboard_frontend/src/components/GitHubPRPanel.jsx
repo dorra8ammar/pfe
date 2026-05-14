@@ -20,10 +20,27 @@ function GitHubPRPanel({ recommendation, generatedFix, needsFix }) {
   const repoObject = repos.find((r) => r.full_name === selectedRepo);
 
   const handleConnectGitHub = async () => {
+    let popup = null;
+
     try {
-      const data = await githubLogin();
-      window.location.href = data.auth_url;
+      popup = window.open(
+        "",
+        "seomind_github_oauth",
+        "width=640,height=760,left=120,top=80"
+      );
+
+      if (!popup) {
+        toast.error("Autorisez la fenêtre GitHub pour continuer la connexion.");
+        return;
+      }
+
+      const data = await githubLogin("/github-connected");
+      popup.location.href = data.auth_url;
+      popup.focus();
     } catch (error) {
+      if (popup && !popup.closed) {
+        popup.close();
+      }
       console.error(error);
       toast.error("Erreur connexion GitHub");
     }

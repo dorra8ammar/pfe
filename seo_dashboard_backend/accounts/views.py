@@ -15,6 +15,7 @@ from rest_framework_simplejwt.exceptions import InvalidToken
 
 from google.oauth2 import id_token
 from google.auth.transport import requests as google_requests
+from google.auth.exceptions import RefreshError
 
 from .serializers import RegisterSerializer
 from analytics_app.models import Website
@@ -45,27 +46,44 @@ class RegisterView(generics.CreateAPIView):
 # ✅ Vue de connexion personnalisée
 class CustomTokenObtainPairView(TokenObtainPairView):
     def post(self, request, *args, **kwargs):
-        username = request.data.get('username')
-        
+        email = request.data.get("username")
+        password = request.data.get("password")
+
+        if not email or not password:
+            return Response(
+                {"error": "Email et mot de passe requis."},
+                status=400
+            )
+
         try:
-            user = User.objects.get(username=username)
-            if not user.is_active:
-                return Response(
-                    {"error": "Votre compte est en attente d'activation par l'administrateur."},
-                    status=401
-                )
+            user = User.objects.get(email__iexact=email)
         except User.DoesNotExist:
-            pass
-        
-        serializer = self.get_serializer(data=request.data)
-        
+            return Response(
+                {"error": "Email ou mot de passe incorrect."},
+                status=401
+            )
+
+        if not user.is_active:
+            return Response(
+                {"error": "Votre compte est en attente d'activation par l'administrateur."},
+                status=401
+            )
+
+        data = request.data.copy()
+        data["username"] = user.username
+        data["password"] = password
+
+        serializer = self.get_serializer(data=data)
+
         try:
             serializer.is_valid(raise_exception=True)
-        except Exception as e:
-            raise e
-        
-        return Response(serializer.validated_data, status=200)
+        except Exception:
+            return Response(
+                {"error": "Email ou mot de passe incorrect."},
+                status=401
+            )
 
+        return Response(serializer.validated_data, status=200)
 
 @api_view(["POST"])
 @permission_classes([AllowAny])
@@ -214,21 +232,12 @@ def reset_password_confirm(request):
 @api_view(["GET"])
 @permission_classes([IsAuthenticated])
 def get_user_role(request):
-    """Retourne le rôle de l'utilisateur connecté"""
     user = request.user
-    role = "user"
-    
-    if user.is_superuser:
-        role = "super_admin"
-    elif user.is_staff:
-        role = "admin"
-    
+
     return Response({
         "id": user.id,
         "username": user.username,
         "email": user.email,
-        "role": role,
-        "is_active": user.is_active,
         "is_superuser": user.is_superuser,
         "is_staff": user.is_staff,
     })
@@ -298,7 +307,44 @@ def admin_create_user(request):
         "is_active": user.is_active,
         "date_joined": user.date_joined,
     }, status=status.HTTP_201_CREATED)
+@api_view(["PUT"])
+@permission_classes([IsAuthenticated])
+def update_profile(request):
+    user = request.user
 
+    username = request.data.get("username")
+    email = request.data.get("email")
+
+    if not username or not email:
+        return Response(
+            {"error": "Nom d'utilisateur et email sont obligatoires."},
+            status=400
+        )
+
+    if User.objects.exclude(id=user.id).filter(username=username).exists():
+        return Response(
+            {"error": "Ce nom d'utilisateur existe déjà."},
+            status=400
+        )
+
+    if User.objects.exclude(id=user.id).filter(email__iexact=email).exists():
+        return Response(
+            {"error": "Cet email existe déjà."},
+            status=400
+        )
+
+    user.username = username
+    user.email = email
+    user.save()
+
+    return Response({
+        "message": "Profil modifié avec succès.",
+        "id": user.id,
+        "username": user.username,
+        "email": user.email,
+        "is_superuser": user.is_superuser,
+        "is_staff": user.is_staff,
+    })
 
 @api_view(["PUT"])
 @permission_classes([IsAuthenticated])
@@ -315,14 +361,36 @@ def admin_update_user(request, user_id):
     if user.id == request.user.id:
         return Response({"error": "Vous ne pouvez pas modifier votre propre compte"}, status=400)
     
+    username = request.data.get("username")
+    email = request.data.get("email")
     is_active = request.data.get("is_active")
+    is_staff = request.data.get("is_staff")
+    is_superuser = request.data.get("is_superuser")
+
+    if username is not None:
+        username = username.strip()
+        if not username:
+            return Response({"error": "Le nom d'utilisateur est requis"}, status=400)
+        if User.objects.exclude(id=user.id).filter(username__iexact=username).exists():
+            return Response({"error": "Ce nom d'utilisateur existe déjà"}, status=400)
+        user.username = username
+
+    if email is not None:
+        email = email.strip()
+        if not email:
+            return Response({"error": "L'email est requis"}, status=400)
+        if User.objects.exclude(id=user.id).filter(email__iexact=email).exists():
+            return Response({"error": "Cet email existe déjà"}, status=400)
+        user.email = email
+
+    was_active = user.is_active
     
     if is_active is not None:
         user.is_active = is_active
         user.save()
         
         # Envoyer un email d'activation
-        if is_active:
+        if is_active and not was_active:
             try:
                 send_mail(
                     subject="✅ Votre compte SEOmind a été activé",
@@ -342,11 +410,29 @@ L'équipe SEOmind
                 )
             except:
                 pass
-    
+
+    if is_staff is not None:
+        user.is_staff = is_staff
+
+    if is_superuser is not None:
+        user.is_superuser = is_superuser
+
+    if user.is_superuser:
+        user.is_staff = True
+
+    if is_staff is False:
+        user.is_superuser = False
+
+    user.save()
+
     return Response({
         "message": "Utilisateur modifié",
         "id": user.id,
+        "username": user.username,
+        "email": user.email,
         "is_active": user.is_active,
+        "is_staff": user.is_staff,
+        "is_superuser": user.is_superuser,
     })
 
 
@@ -383,6 +469,47 @@ def admin_get_stats(request):
         "total_sites": Website.objects.count(),
         "super_admins": User.objects.filter(is_superuser=True).count(),
     })
+
+
+@api_view(["GET"])
+@permission_classes([IsAuthenticated])
+def admin_ga_properties(request):
+    """Lister les proprietes Google Analytics disponibles pour le super admin."""
+    if not request.user.is_superuser:
+        return Response({"error": "Acces refuse"}, status=403)
+
+    try:
+        from analytics_app.views import clear_google_token_for_user, safe_build_service
+
+        service = safe_build_service("analyticsadmin", "v1beta", request.user)
+        result = service.accountSummaries().list().execute()
+
+        properties = []
+        for account in result.get("accountSummaries", []):
+            account_id = account.get("account", "").split("/")[-1]
+            account_name = account.get("displayName")
+
+            for prop in account.get("propertySummaries", []):
+                properties.append({
+                    "property_id": prop.get("property", "").split("/")[-1],
+                    "display_name": prop.get("displayName"),
+                    "account_id": account_id,
+                    "account_name": account_name,
+                })
+
+        return Response(properties)
+
+    except RefreshError:
+        clear_google_token_for_user(request.user)
+        return Response(
+            {
+                "error": "Connexion Google expiree.",
+                "reconnect_required": True,
+            },
+            status=400,
+        )
+    except Exception as e:
+        return Response({"error": str(e)}, status=400)
 
 
 @api_view(["POST"])

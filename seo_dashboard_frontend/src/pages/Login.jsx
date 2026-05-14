@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useNavigate, Link } from "react-router-dom";
 import api from "../services/api";
 import toast from "react-hot-toast";
@@ -14,25 +14,17 @@ function Login() {
   const googleBtnRef = useRef(null);
   const navigate = useNavigate();
 
-  useEffect(() => {
-    if (!window.google || !googleBtnRef.current) return;
+  const handleEmailChange = (e) => {
+    setEmail(e.target.value);
+  };
 
-    window.google.accounts.id.initialize({
-      client_id: import.meta.env.VITE_GOOGLE_CLIENT_ID,
-      callback: handleGoogleResponse,
-    });
+  const handlePasswordChange = (e) => {
+    setPassword(e.target.value);
+  };
 
-    window.google.accounts.id.renderButton(googleBtnRef.current, {
-      theme: "outline",
-      size: "large",
-      width: 280,
-      text: "continue_with",
-      shape: "rectangular",
-    });
-  }, []);
-
-  const handleGoogleResponse = async (response) => {
+  const handleGoogleResponse = useCallback(async (response) => {
     setIsLoading(true);
+    setShowActivationInfo(false);
 
     try {
       const res = await api.post("/auth/google/", {
@@ -44,25 +36,77 @@ function Login() {
 
       setEmail("");
       setPassword("");
+      setErrorMessage("");
       toast.success("Connexion Google réussie");
-      navigate("/dashboard");
+      try {
+        const gaRes = await api.get("/google-analytics/login/", {
+          headers: {
+            Authorization: `Bearer ${res.data.access}`,
+          },
+        });
+        window.location.href = gaRes.data.auth_url;
+      } catch (gaError) {
+        console.error(gaError);
+        navigate("/dashboard");
+      }
     } catch (error) {
       console.error(error);
       const errorMsg =
         error.response?.data?.error || "Erreur lors de la connexion Google.";
+
       setErrorMessage(errorMsg);
-      toast.error(errorMsg);
-      setTimeout(() => setErrorMessage(""), 3000);
+      setShowActivationInfo(errorMsg.includes("attente d'activation"));
     } finally {
       setIsLoading(false);
     }
-  };
+  }, [navigate]);
+
+  useEffect(() => {
+    const renderGoogleButton = () => {
+      if (!window.google || !googleBtnRef.current) return false;
+
+      googleBtnRef.current.innerHTML = "";
+
+      window.google.accounts.id.initialize({
+        client_id: import.meta.env.VITE_GOOGLE_CLIENT_ID,
+        callback: handleGoogleResponse,
+      });
+
+      window.google.accounts.id.renderButton(googleBtnRef.current, {
+        theme: "outline",
+        size: "large",
+        width: 280,
+        text: "continue_with",
+        shape: "rectangular",
+      });
+
+      return true;
+    };
+
+    if (renderGoogleButton()) return undefined;
+
+    const intervalId = window.setInterval(() => {
+      if (renderGoogleButton()) {
+        window.clearInterval(intervalId);
+      }
+    }, 300);
+
+    return () => window.clearInterval(intervalId);
+  }, [handleGoogleResponse]);
 
   const handleSubmit = async (e) => {
     e.preventDefault();
+
     setIsLoading(true);
-    setErrorMessage("");
     setShowActivationInfo(false);
+
+    const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+    if (!emailRegex.test(email)) {
+      setErrorMessage("❌ Email non valide.");
+      setIsLoading(false);
+      return;
+    }
 
     try {
       const response = await api.post("/auth/login/", {
@@ -75,6 +119,7 @@ function Login() {
 
       setEmail("");
       setPassword("");
+      setErrorMessage("");
       toast.success("Connexion réussie");
       navigate("/dashboard");
     } catch (error) {
@@ -92,8 +137,6 @@ function Login() {
         setErrorMessage("❌ Email ou mot de passe incorrect.");
         setShowActivationInfo(false);
       }
-
-      setTimeout(() => setErrorMessage(""), 3000);
     } finally {
       setIsLoading(false);
     }
@@ -282,6 +325,7 @@ function Login() {
             <br />
             SEO<span style={{ color: "#c4b5fd" }}>mind</span>
           </h1>
+
           <p style={styles.leftText}>
             Connectez-vous pour accéder à votre dashboard et analyser vos
             données SEO.
@@ -292,10 +336,12 @@ function Login() {
               <div style={styles.statNum}>GA4</div>
               <div style={styles.statLabel}>Analytics</div>
             </div>
+
             <div style={styles.statBox}>
               <div style={styles.statNum}>GSC</div>
               <div style={styles.statLabel}>Search Console</div>
             </div>
+
             <div style={styles.statBox}>
               <div style={styles.statNum}>IA</div>
               <div style={styles.statLabel}>Recommandations</div>
@@ -323,6 +369,7 @@ function Login() {
               <label style={styles.label} htmlFor="login-email">
                 Email
               </label>
+
               <div style={styles.inputWrapper}>
                 <input
                   id="login-email"
@@ -330,7 +377,7 @@ function Login() {
                   type="email"
                   placeholder="Entrez votre email"
                   value={email}
-                  onChange={(e) => setEmail(e.target.value)}
+                  onChange={handleEmailChange}
                   style={styles.input}
                   autoComplete="email"
                   required
@@ -342,6 +389,7 @@ function Login() {
               <label style={styles.label} htmlFor="login-password">
                 Mot de passe
               </label>
+
               <div style={styles.inputWrapper}>
                 <input
                   id="login-password"
@@ -349,11 +397,12 @@ function Login() {
                   type={showPass ? "text" : "password"}
                   placeholder="Entrez votre mot de passe"
                   value={password}
-                  onChange={(e) => setPassword(e.target.value)}
+                  onChange={handlePasswordChange}
                   style={styles.input}
                   autoComplete="current-password"
                   required
                 />
+
                 <button
                   type="button"
                   onClick={() => setShowPass(!showPass)}
@@ -377,7 +426,7 @@ function Login() {
               }}
               disabled={isLoading}
             >
-              {isLoading ? "Connexion..." : "Se connecter"}
+              {isLoading ? "Connexion..." : "Se connecter avec email"}
             </button>
           </form>
 

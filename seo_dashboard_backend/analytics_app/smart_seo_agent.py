@@ -1,3 +1,4 @@
+                                                                                                    
 import requests
 from bs4 import BeautifulSoup
 from urllib.parse import urlparse
@@ -854,7 +855,7 @@ class SmartSEOAgent:
 
         # Tri et ajout (max 8)
         recs.sort(key=lambda x: x['priority_score'], reverse=True)
-        for rec in recs[:8]:
+        for rec in recs:
             self.recommendations.append(rec)
 
         # Score global en tête

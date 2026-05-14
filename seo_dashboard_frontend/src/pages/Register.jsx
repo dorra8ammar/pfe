@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
+import { Eye, EyeOff } from "lucide-react";
 import api from "../services/api";
 import toast from "react-hot-toast";
 
@@ -28,7 +29,9 @@ function Register() {
       setEmail("");
       setPassword("");
       setIsRegistered(true);
-      toast.success("Inscription envoyée. Attendez l'activation par l'administrateur.");
+      toast.success(
+        "Inscription envoyée. Attendez l'activation par l'administrateur."
+      );
     } catch (error) {
       const message =
         error.response?.data?.error || "Erreur lors de l'inscription.";
@@ -103,7 +106,8 @@ function Register() {
       padding: "48px",
       display: "flex",
       flexDirection: "column",
-      justifyContent: "center",
+      justifyContent: "flex-start",
+      marginTop: "40px",
     },
     title: {
       fontSize: "28px",
@@ -214,7 +218,7 @@ function Register() {
 
           <div style={styles.rightPanel}>
             <div style={styles.successBox}>
-              ✅ Compte créé avec succès. En attente d'activation par
+              Compte créé avec succès. En attente d'activation par
               l'administrateur.
             </div>
             <p
@@ -344,7 +348,7 @@ function Register() {
                       : "Afficher le mot de passe"
                   }
                 >
-                  {showPass ? "🙈" : "👁️"}
+                  {showPass ? <EyeOff size={18} /> : <Eye size={18} />}
                 </button>
               </div>
             </div>

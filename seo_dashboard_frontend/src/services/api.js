@@ -10,6 +10,12 @@ const api = axios.create({
   baseURL: API_BASE_URL,
 });
 
+const redirectToLogin = () => {
+  if (window.location.pathname !== "/login") {
+    window.location.href = "/login";
+  }
+};
+
 api.interceptors.request.use(
   (config) => {
     const token = localStorage.getItem("access");
@@ -25,11 +31,16 @@ api.interceptors.response.use(
   (response) => response,
   async (error) => {
     const originalRequest = error.config;
+    const requestUrl = originalRequest?.url || "";
+    const isLoginRequest =
+      requestUrl.includes("/auth/login/") ||
+      requestUrl.includes("/auth/google/");
 
     if (
       error.response &&
       error.response.status === 401 &&
-      !originalRequest._retry
+      !originalRequest._retry &&
+      !isLoginRequest
     ) {
       originalRequest._retry = true;
 
@@ -38,7 +49,7 @@ api.interceptors.response.use(
       if (!refresh) {
         localStorage.removeItem("access");
         localStorage.removeItem("refresh");
-        window.location.href = "/login";
+        redirectToLogin();
         return Promise.reject(error);
       }
 
@@ -55,7 +66,7 @@ api.interceptors.response.use(
       } catch (refreshError) {
         localStorage.removeItem("access");
         localStorage.removeItem("refresh");
-        window.location.href = "/login";
+        redirectToLogin();
         return Promise.reject(refreshError);
       }
     }

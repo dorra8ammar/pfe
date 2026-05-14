@@ -1,4 +1,4 @@
-"""
+                                                         """
 Module d'analyse SEO avancée
 Analyse technique du site et génère des corrections spécifiques
 """

@@ -20,3 +20,13 @@ class Site(models.Model):
 
     class Meta:
         unique_together = ('user', 'url')
+class UserGAPropertyAccess(models.Model):
+    user = models.ForeignKey(User, on_delete=models.CASCADE)
+    property_id = models.CharField(max_length=100)
+    property_name = models.CharField(max_length=255)
+
+    class Meta:
+        unique_together = ("user", "property_id")
+
+    def __str__(self):
+        return f"{self.user.username} - {self.property_name}"

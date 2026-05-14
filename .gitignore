@@ -1,31 +1,3 @@
-venv/
-env/
-ENV/
-env.bak/
-venv.bak/
-seo_dashboard_backend/venv/
-seo_dashboard_frontend/venv/
-__pycache__/
-*.py[cod]
-*.class
-*.so
-
-.Python
-
-.env
-.env.local
-.env.*.local
-
-*.log
-
-logs/
-
-*.db
-
-.sqlite
-sqlite3
-# Créer le fichier .gitignore
-cat > .gitignore << EOF
 # Environnements virtuels
 venv/
 env/
@@ -42,7 +14,7 @@ __pycache__/
 *.so
 .Python
 
-# Fichiers d'environnement
+# Variables d'environnement
 .env
 .env.local
 .env.*.local
@@ -55,6 +27,16 @@ logs/
 *.db
 *.sqlite
 *.sqlite3
+db.sqlite3
+
+# Backup
+*.backup*
+
+# Node
+node_modules/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
 
 # IDE
 .vscode/
@@ -65,10 +47,3 @@ logs/
 # OS
 .DS_Store
 Thumbs.db
-
-# Node (si frontend React/Vue)
-node_modules/
-npm-debug.log*
-yarn-debug.log*
-yarn-error.log*
-*.sqlite3

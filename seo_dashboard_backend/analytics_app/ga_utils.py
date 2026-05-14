@@ -7,8 +7,17 @@ from django.conf import settings
 
 
 GOOGLE_ANALYTICS_SCOPE = "https://www.googleapis.com/auth/analytics.readonly"
+
+# IMPORTANT POUR CHARGER LES PROPRIÉTÉS GA4
+GOOGLE_ANALYTICS_ADMIN_SCOPE = "https://www.googleapis.com/auth/analytics.edit"
+
 GOOGLE_SEARCH_CONSOLE_SCOPE = "https://www.googleapis.com/auth/webmasters.readonly"
-GOOGLE_SCOPES = [GOOGLE_ANALYTICS_SCOPE, GOOGLE_SEARCH_CONSOLE_SCOPE]
+
+GOOGLE_SCOPES = [
+    GOOGLE_ANALYTICS_SCOPE,
+    GOOGLE_ANALYTICS_ADMIN_SCOPE,
+    GOOGLE_SEARCH_CONSOLE_SCOPE,
+]
 GOOGLE_TOKEN_URI = "https://oauth2.googleapis.com/token"
 
 

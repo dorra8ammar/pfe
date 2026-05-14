@@ -1,4 +1,4 @@
-import { useEffect, useState, useCallback } from "react";
+import { useEffect, useState, useCallback, useRef } from "react";
 import api from "../services/api";
 import { theme } from "../styles/theme";
 import SEORecommendations from "../components/SEORecommendations";
@@ -9,6 +9,17 @@ const SELECTED_SITE_URL_STORAGE_KEY = "selected_dashboard_site_url";
 const SELECTED_SITE_NAME_STORAGE_KEY = "selected_dashboard_site_name";
 const LEGACY_AI_SITE_STORAGE_KEY = "selected_ai_site_id";
 const AI_PAGE_CACHE_KEY = "ai_recommendations_page_cache";
+const GITHUB_CONNECTED_MESSAGE = "SEOMIND_GITHUB_CONNECTED";
+const MISSING_SITE_TOAST_ID = "selected-site-missing";
+const SITES_LOAD_ERROR_TOAST_ID = "ai-sites-load-error";
+
+const clearSelectedSiteStorage = () => {
+  localStorage.removeItem(SELECTED_SITE_STORAGE_KEY);
+  localStorage.removeItem(SELECTED_SITE_URL_STORAGE_KEY);
+  localStorage.removeItem(SELECTED_SITE_NAME_STORAGE_KEY);
+  localStorage.removeItem(LEGACY_AI_SITE_STORAGE_KEY);
+  sessionStorage.removeItem(AI_PAGE_CACHE_KEY);
+};
 
 const opportunityPriorityConfig = {
   high: {
@@ -56,6 +67,10 @@ const writeAiPageCache = (websiteId, data) => {
 };
 
 function AIRecommendations() {
+  const isGithubPopupCallback =
+    new URLSearchParams(window.location.search).get("github") === "connected" &&
+    window.opener &&
+    !window.opener.closed;
   const [sites, setSites] = useState([]);
   const [currentWebsiteId, setCurrentWebsiteId] = useState(null);
   const [currentSiteUrl, setCurrentSiteUrl] = useState("");
@@ -65,6 +80,7 @@ function AIRecommendations() {
   const [loadingOpportunities, setLoadingOpportunities] = useState(false);
   const [seoScore, setSeoScore] = useState(null);
   const [loadingSeoScore, setLoadingSeoScore] = useState(false);
+  const loadedWebsiteIdRef = useRef(null);
 
   const getAuthHeader = () => ({
     Authorization: `Bearer ${localStorage.getItem("access")}`,
@@ -85,14 +101,17 @@ function AIRecommendations() {
     } catch (error) {
       console.error(error);
       setSites([]);
-      toast.error("Impossible de charger vos sites.");
+      toast.error("Impossible de charger vos sites.", {
+        id: SITES_LOAD_ERROR_TOAST_ID,
+      });
     }
   }, []);
   
 
   useEffect(() => {
+    if (isGithubPopupCallback) return;
     fetchSites();
-  }, [fetchSites]);
+  }, [fetchSites, isGithubPopupCallback]);
 
   const fetchSEOOpportunities = useCallback(async (websiteId) => {
     if (!websiteId) return;
@@ -138,6 +157,15 @@ function AIRecommendations() {
     const isGithubConnected = params.get("github") === "connected";
 
     if (isGithubConnected) {
+      if (window.opener && !window.opener.closed) {
+        window.opener.postMessage(
+          { type: GITHUB_CONNECTED_MESSAGE },
+          window.location.origin
+        );
+        window.close();
+        return;
+      }
+
       toast.success("GitHub connecté avec succès");
       window.history.replaceState({}, "", window.location.pathname);
     }
@@ -150,6 +178,11 @@ function AIRecommendations() {
       const savedSite = sites.find((s) => String(s.id) === String(savedSiteId));
 
       if (savedSite) {
+        if (String(loadedWebsiteIdRef.current) === String(savedSite.id)) {
+          return;
+        }
+
+        loadedWebsiteIdRef.current = savedSite.id;
         setSelectedSiteMissing(false);
         setCurrentWebsiteId(savedSite.id);
         setCurrentSiteUrl(savedSite.url);
@@ -188,15 +221,21 @@ function AIRecommendations() {
           fetchSEOOpportunities(savedSite.id);
         }
       } else {
+        loadedWebsiteIdRef.current = null;
+        clearSelectedSiteStorage();
         setSelectedSiteMissing(true);
         setCurrentWebsiteId(null);
         setCurrentSiteUrl("");
         setCurrentSiteName("");
         setSeoScore(null);
         setSeoOpportunities([]);
-        toast.error("Le site sélectionné n'existe plus. Sélectionnez un autre site dans le Dashboard.");
+        toast.error(
+          "Le site sélectionné n'existe plus. Sélectionnez un autre site dans le Dashboard.",
+          { id: MISSING_SITE_TOAST_ID }
+        );
       }
     } else if (!savedSiteId) {
+      loadedWebsiteIdRef.current = null;
       setSelectedSiteMissing(false);
       setCurrentWebsiteId(null);
       setCurrentSiteUrl("");

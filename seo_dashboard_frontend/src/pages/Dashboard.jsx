@@ -20,6 +20,10 @@ const SELECTED_SITE_STORAGE_KEY = "selected_dashboard_site_id";
 const SELECTED_SITE_URL_STORAGE_KEY = "selected_dashboard_site_url";
 const SELECTED_SITE_NAME_STORAGE_KEY = "selected_dashboard_site_name";
 const LEGACY_AI_SITE_STORAGE_KEY = "selected_ai_site_id";
+const SITES_LOAD_ERROR_TOAST_ID = "dashboard-sites-load-error";
+const PROPERTIES_TOAST_ID = "dashboard-properties";
+const GOOGLE_CONNECTED_TOAST_ID = "google-analytics-connected";
+const SESSION_EXPIRED_TOAST_ID = "session-expired";
 
 const downloadBlob = (blob, filename) => {
   const url = window.URL.createObjectURL(blob);
@@ -32,29 +36,30 @@ const downloadBlob = (blob, filename) => {
   window.URL.revokeObjectURL(url);
 };
 
-const extractSiteNameFromUrl = (rawUrl) => {
-  if (!rawUrl) return "";
+const extractSiteNameFromUrl = (url) => {
+  const domain = url
+    .replace("https://", "")
+    .replace("http://", "")
+    .replace("www.", "")
+    .split("/")[0];
 
-  let url = rawUrl.trim();
+  const name = domain.split(".")[0];
 
-  url = url.replace("https://", "").replace("http://", "").replace("www.", "");
-  url = url.split("/")[0];
-
-  let name = url.split(".")[0];
-
-  name = name
-    .replace("gamma", "")
-    .replace("app", "")
-    .replace(/\s+/g, " ")
-    .replace(/-+/g, " ")
-    .trim();
-
-  if (!name) return "";
+  const uselessWords = [
+    "gamma",
+    "beta",
+    "app",
+    "vercel",
+    "netlify",
+    "site",
+    "web",
+    "xi"
+  ];
 
   return name
-    .split(" ")
-    .filter(Boolean)
-    .map((word) => word.charAt(0).toUpperCase() + word.slice(1))
+    .split("-")
+    .filter((part) => !uselessWords.includes(part.toLowerCase()) && part.length > 2)
+    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
     .join(" ");
 };
 
@@ -90,6 +95,7 @@ const calculateHalfTrend = (items, key) => {
 };
 
 function Dashboard() {
+  const [isAddingSite, setIsAddingSite] = useState(false);
   const [url, setUrl] = useState("");
   const [nomSite, setNomSite] = useState("");
   const [sites, setSites] = useState([]);
@@ -235,7 +241,9 @@ function Dashboard() {
     } catch (error) {
       console.error(error);
       setSites([]);
-      toast.error("Impossible de charger vos sites.");
+      toast.error("Impossible de charger vos sites.", {
+        id: SITES_LOAD_ERROR_TOAST_ID,
+      });
     }
   }, []);
 
@@ -252,9 +260,13 @@ function Dashboard() {
       }
 
       if (loadedProperties.length === 0) {
-        toast("Aucune propriété Google Analytics trouvée pour ce compte.");
+        toast("Aucune propriété Google Analytics trouvée pour ce compte.", {
+          id: PROPERTIES_TOAST_ID,
+        });
       } else {
-        toast.success(`${loadedProperties.length} propriété(s) chargée(s).`);
+        toast.success(`${loadedProperties.length} propriété(s) chargée(s).`, {
+          id: PROPERTIES_TOAST_ID,
+        });
       }
     } catch (error) {
       console.error(error);
@@ -266,7 +278,9 @@ function Dashboard() {
       const normalizedMessage = apiMessage.toLowerCase();
 
       if (error.response?.status === 401) {
-        toast.error("Session expirée. Veuillez vous reconnecter.");
+        toast.error("Session expirée. Veuillez vous reconnecter.", {
+          id: SESSION_EXPIRED_TOAST_ID,
+        });
         window.location.replace("/login");
       } else if (
         normalizedMessage.includes("aucun compte google") ||
@@ -274,14 +288,18 @@ function Dashboard() {
         normalizedMessage.includes("connecte")
       ) {
         if (!silent) {
-          toast.error(`${apiMessage} Connectez Google puis réessayez.`);
+          toast.error(`${apiMessage} Connectez Google puis réessayez.`, {
+            id: PROPERTIES_TOAST_ID,
+          });
         }
       } else if (apiMessage.toLowerCase().includes("google")) {
         if (!silent) {
-          toast.error(apiMessage);
+          toast.error(apiMessage, { id: PROPERTIES_TOAST_ID });
         }
       } else if (!silent) {
-        toast.error(`${apiMessage} Connectez Google puis réessayez.`);
+        toast.error(`${apiMessage} Connectez Google puis réessayez.`, {
+          id: PROPERTIES_TOAST_ID,
+        });
       }
     }
   }, []);
@@ -297,7 +315,9 @@ function Dashboard() {
       setGoogleConnected(isConnected);
 
       if (isConnected) {
-        fetchProperties({ silent: true });
+        await fetchProperties({ silent: true });
+      } else {
+        setProperties([]);
       }
     } catch (error) {
       console.error(error);
@@ -306,6 +326,15 @@ function Dashboard() {
   }, [fetchProperties]);
 
   useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+
+    if (params.get("google") === "connected") {
+      toast.success("Google Analytics connecté avec succès", {
+        id: GOOGLE_CONNECTED_TOAST_ID,
+      });
+      window.history.replaceState({}, "", window.location.pathname);
+    }
+
     checkGoogleConnection();
   }, [checkGoogleConnection]);
 
@@ -330,64 +359,73 @@ function Dashboard() {
   };
 
   const handleAddSite = async (e) => {
-    e.preventDefault();
-    setAddSiteError("");
+  e.preventDefault();
+  setAddSiteError("");
 
-    const finalNomSite = nomSite.trim() || extractSiteNameFromUrl(url);
+  if (isAddingSite) return;
 
-    if (!url || !finalNomSite || !selectedPropertyId) {
-      const message = "Tous les champs sont requis.";
+  setIsAddingSite(true);
+
+  const finalNomSite = nomSite.trim() || extractSiteNameFromUrl(url);
+
+  if (!url || !finalNomSite || !selectedPropertyId) {
+    const message = "Tous les champs sont requis.";
+    setAddSiteError(message);
+    toast.error(message);
+    setIsAddingSite(false);
+    return;
+  }
+
+  if (sites.some((site) => site.url === url)) {
+    const message = "Ce site existe déjà.";
+    setAddSiteError(message);
+    toast.error(message);
+    setIsAddingSite(false);
+    return;
+  }
+
+  try {
+    const verify = await api.post(
+      "/google-analytics/verify-url/",
+      { site_url: url, property_id: selectedPropertyId },
+      { headers: getAuthHeader() }
+    );
+
+    if (!verify.data.match) {
+      const message = "L'URL ne correspond pas à la propriété GA sélectionnée.";
       setAddSiteError(message);
       toast.error(message);
+      setIsAddingSite(false);
       return;
     }
 
-    if (sites.some((site) => site.url === url)) {
-      const message = "Ce site existe déjà.";
-      setAddSiteError(message);
-      toast.error(message);
-      return;
-    }
+    await api.post(
+      "/add-site/",
+      {
+        url,
+        nom_site: finalNomSite,
+        property_id: selectedPropertyId,
+        property_name: selectedPropertyName,
+      },
+      { headers: getAuthHeader() }
+    );
 
-    try {
-      const verify = await api.post(
-        "/google-analytics/verify-url/",
-        { site_url: url, property_id: selectedPropertyId },
-        { headers: getAuthHeader() }
-      );
+    setUrl("");
+    setNomSite("");
+    setSelectedPropertyId("");
+    setSelectedPropertyName("");
 
-      if (!verify.data.match) {
-        const message = "L'URL ne correspond pas à la propriété GA sélectionnée.";
-        setAddSiteError(message);
-        toast.error(message);
-        return;
-      }
-
-      await api.post(
-        "/add-site/",
-        {
-          url,
-          nom_site: finalNomSite,
-          property_id: selectedPropertyId,
-          property_name: selectedPropertyName,
-        },
-        { headers: getAuthHeader() }
-      );
-
-      setUrl("");
-      setNomSite("");
-      setSelectedPropertyId("");
-      setSelectedPropertyName("");
-
-      await fetchSites();
-      toast.success("Site ajouté avec succès");
-    } catch (error) {
-      const message =
-        error.response?.data?.error || "Erreur lors de l'ajout du site.";
-      setAddSiteError(message);
-      toast.error(message);
-    }
-  };
+    await fetchSites();
+    toast.success("Site ajouté avec succès");
+  } catch (error) {
+    const message =
+      error.response?.data?.error || "Erreur lors de l'ajout du site.";
+    setAddSiteError(message);
+    toast.error(message);
+  } finally {
+    setIsAddingSite(false);
+  }
+};
 
   const handlePropertyChange = (e) => {
     const id = e.target.value;
@@ -459,44 +497,83 @@ function Dashboard() {
   }, [sites, currentWebsiteId]);
 
   const handleDeleteSite = async (siteId, siteName) => {
-    const confirmed = window.confirm(
-      `Voulez-vous vraiment supprimer le site "${siteName}" ?`
-    );
+  toast(
+    (t) => (
+      <div>
+        <p style={{ marginBottom: "12px", fontWeight: "600" }}>
+          Voulez-vous vraiment supprimer le site "{siteName}" ?
+        </p>
 
-    if (!confirmed) return;
+        <div style={{ display: "flex", gap: "10px", justifyContent: "flex-end" }}>
+          <button
+            onClick={() => toast.dismiss(t.id)}
+            style={{
+              padding: "6px 12px",
+              borderRadius: "6px",
+              border: "1px solid #d1d5db",
+              background: "#fff",
+              cursor: "pointer",
+            }}
+          >
+            Annuler
+          </button>
 
-    setDeletingSiteId(siteId);
+          <button
+            onClick={async () => {
+              toast.dismiss(t.id);
+              setDeletingSiteId(siteId);
 
-    try {
-      await api.delete(`/delete-site/${siteId}/`, {
-        headers: getAuthHeader(),
-      });
+              try {
+                await api.delete(`/delete-site/${siteId}/`, {
+                  headers: getAuthHeader(),
+                });
 
-      if (currentWebsiteId === siteId) {
-        localStorage.removeItem(SELECTED_SITE_STORAGE_KEY);
-        localStorage.removeItem(SELECTED_SITE_URL_STORAGE_KEY);
-        localStorage.removeItem(SELECTED_SITE_NAME_STORAGE_KEY);
-        localStorage.removeItem(LEGACY_AI_SITE_STORAGE_KEY);
-        setCurrentWebsiteId(null);
-        setCurrentSiteUrl("");
-        setSelectedPropertyId("");
-        setSelectedPropertyName("");
-        setGaData([]);
-        setSeoData([]);
-        setTopPages([]);
-        setOrganicUsers(0);
-        setSeoScore(null);
-      }
+                if (currentWebsiteId === siteId) {
+                  localStorage.removeItem(SELECTED_SITE_STORAGE_KEY);
+                  localStorage.removeItem(SELECTED_SITE_URL_STORAGE_KEY);
+                  localStorage.removeItem(SELECTED_SITE_NAME_STORAGE_KEY);
+                  localStorage.removeItem(LEGACY_AI_SITE_STORAGE_KEY);
 
-      await fetchSites();
-      toast.success("Site supprimé avec succès");
-    } catch (error) {
-      console.error(error);
-      toast.error("Erreur lors de la suppression du site");
-    } finally {
-      setDeletingSiteId(null);
+                  setCurrentWebsiteId(null);
+                  setCurrentSiteUrl("");
+                  setSelectedPropertyId("");
+                  setSelectedPropertyName("");
+                  setGaData([]);
+                  setSeoData([]);
+                  setTopPages([]);
+                  setOrganicUsers(0);
+                  setSeoScore(null);
+                }
+
+                await fetchSites();
+                toast.success("Site supprimé avec succès");
+              } catch (error) {
+                console.error(error);
+                toast.error("Erreur lors de la suppression du site");
+              } finally {
+                setDeletingSiteId(null);
+              }
+            }}
+            style={{
+              padding: "6px 12px",
+              borderRadius: "6px",
+              border: "none",
+              background: "#dc2626",
+              color: "#fff",
+              cursor: "pointer",
+              fontWeight: "600",
+            }}
+          >
+            Supprimer
+          </button>
+        </div>
+      </div>
+    ),
+    {
+      duration: 10000,
     }
-  };
+  );
+};
 
   const handleExport = async (endpoint, filename, mimeType = null, exportType = "export") => {
     if (!currentWebsiteId) {
@@ -1127,10 +1204,33 @@ function Dashboard() {
       fontWeight: "700",
       fontSize: "14px",
     },
+
+    spinner: {
+      width: "18px",
+      height: "18px",
+      border: "3px solid rgba(255,255,255,0.4)",
+      borderTop: "3px solid white",
+      borderRadius: "50%",
+      animation: "spin 0.8s linear infinite",
+    },
+    buttonContent: {
+      display: "flex",
+      alignItems: "center",
+      justifyContent: "center",
+      gap: "10px",
+    },
   };
 
   return (
     <div style={theme.page}>
+      <style>
+        {`
+          @keyframes spin {
+            from { transform: rotate(0deg); }
+            to { transform: rotate(360deg); }
+          }
+        `}
+      </style>
       <div style={theme.container}>
         <div style={theme.dashboardCard}>
           <div style={styles.priorityHeader}>
@@ -1143,7 +1243,15 @@ function Dashboard() {
               </p>
             </div>
             {googleConnected === false && (
-              <button style={styles.refreshButton} onClick={connectGoogle}>
+              <button
+                type="button"
+                style={{
+                  ...styles.priorityLink,
+                  border: "none",
+                  cursor: "pointer",
+                }}
+                onClick={connectGoogle}
+              >
                 Connecter Google
               </button>
             )}
@@ -1243,8 +1351,19 @@ function Dashboard() {
               ))}
             </select>
             {addSiteError && <div style={styles.errorText}>{addSiteError}</div>}
-            <button style={theme.button} type="submit">
-              Ajouter
+            <button
+              style={{
+                ...theme.button,
+                opacity: isAddingSite ? 0.8 : 1,
+                cursor: isAddingSite ? "not-allowed" : "pointer",
+              }}
+              type="submit"
+              disabled={isAddingSite}
+            >
+              <span style={styles.buttonContent}>
+                {isAddingSite && <span style={styles.spinner}></span>}
+                {isAddingSite ? "Ajout en cours..." : "Ajouter"}
+              </span>
             </button>
           </form>
         </div>

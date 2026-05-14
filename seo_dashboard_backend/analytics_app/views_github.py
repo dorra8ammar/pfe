@@ -3,7 +3,7 @@ import difflib
 import re
 import secrets
 from datetime import datetime
-from urllib.parse import urlencode
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 import requests
 from django.conf import settings
@@ -25,6 +25,18 @@ github_oauth_states = {}
 # HELPERS
 # =========================================================
 
+def sanitize_frontend_path(path: str, fallback="/dashboard") -> str:
+    if not path or not path.startswith("/") or path.startswith("//"):
+        return fallback
+    return path
+
+
+def add_query_param_to_path(path: str, key: str, value: str) -> str:
+    parts = urlsplit(path)
+    query = dict(parse_qsl(parts.query, keep_blank_values=True))
+    query[key] = value
+    return urlunsplit(("", "", parts.path or "/", urlencode(query), parts.fragment))
+
 def get_github_headers(token: str):
     return {
         "Authorization": f"Bearer {token}",
@@ -38,6 +50,26 @@ def get_github_token_for_user(user):
         return user.github_token.access_token
     except GitHubToken.DoesNotExist:
         raise Exception("GitHub non connecté")
+
+
+def revoke_github_token(access_token: str) -> tuple[bool, str]:
+    response = requests.delete(
+        f"https://api.github.com/applications/{settings.GITHUB_CLIENT_ID}/token",
+        auth=(settings.GITHUB_CLIENT_ID, settings.GITHUB_CLIENT_SECRET),
+        headers={
+            "Accept": "application/vnd.github+json",
+            "X-GitHub-Api-Version": "2022-11-28",
+        },
+        json={"access_token": access_token},
+        timeout=30,
+    )
+
+    if response.status_code == 204:
+        return True, "revoked"
+    if response.status_code == 404:
+        return True, "already_revoked"
+
+    return False, f"github_status_{response.status_code}"
 
 
 def build_branch_name(prefix="seo-fix"):
@@ -179,25 +211,17 @@ def apply_generic_fix(content: str, recommendation: dict, generated_fix: str) ->
     fix_lower = generated_fix.lower()
     fix_type = detect_fix_type(recommendation, generated_fix)
 
-    if fix_type == "title":
-        extracted_title = extract_tag_text(generated_fix, "title")
-        if extracted_title:
-            return replace_or_insert_title(content, extracted_title)
+    # 📁 FICHIER CIBLE POUR L'UTILISATEUR
+    if fix_type in ["title", "meta"]:
+        recommendation["target_file"] = "app/layout.tsx"
+    elif fix_type == "h1":
+        recommendation["target_file"] = "app/page.tsx"
+    elif fix_type == "image_alt":
+        recommendation["target_file"] = "le fichier qui contient l'image"
+    else:
+        recommendation["target_file"] = "à vérifier selon la page concernée"
 
-    if fix_type == "meta":
-        match = re.search(
-            r'content=["\'](.*?)["\']',
-            generated_fix,
-            re.IGNORECASE | re.DOTALL,
-        )
-        if match:
-            return replace_or_insert_meta_description(content, match.group(1).strip())
-
-    if fix_type == "h1":
-        extracted_h1 = extract_tag_text(generated_fix, "h1")
-        if extracted_h1:
-            return replace_or_insert_h1(content, extracted_h1)
-
+    # 🟢 TITLE HTML
     if "<title>" in fix_lower:
         match = re.search(
             r"<title>(.*?)</title>",
@@ -207,6 +231,7 @@ def apply_generic_fix(content: str, recommendation: dict, generated_fix: str) ->
         if match:
             return replace_or_insert_title(content, match.group(1).strip())
 
+    # 🟢 META HTML
     if 'meta name="description"' in fix_lower:
         match = re.search(
             r'content="(.*?)"',
@@ -216,6 +241,13 @@ def apply_generic_fix(content: str, recommendation: dict, generated_fix: str) ->
         if match:
             return replace_or_insert_meta_description(content, match.group(1).strip())
 
+    # 🟢 H1
+    if fix_type == "h1":
+        extracted_h1 = extract_tag_text(generated_fix, "h1")
+        if extracted_h1:
+            return replace_or_insert_h1(content, extracted_h1)
+
+    # 🟢 IMAGE ALT
     if "<img" in fix_lower and "alt=" in fix_lower:
         match = re.search(
             r'alt="(.*?)"',
@@ -225,29 +257,91 @@ def apply_generic_fix(content: str, recommendation: dict, generated_fix: str) ->
         alt_text = match.group(1).strip() if match else "Image descriptive"
         return add_alt_to_first_img_without_alt(content, alt_text)
 
-    if "liens internes" in title or "maillage" in message:
-        return append_before_body_end(content, "\n" + generated_fix + "\n")
-
-    if "pertinence sémantique" in title or "contenu" in title or "trafic" in title:
-        return append_before_body_end(content, "\n" + generated_fix + "\n")
-
-    if "temps de réponse" in title or "performance" in title or "performance" in message:
-        return append_before_body_end(content, "\n" + generated_fix + "\n")
-
+    # 🟢 AUTRES
     return append_before_body_end(content, "\n" + generated_fix + "\n")
-
 
 def apply_fix_to_file(content: str, file_path: str, recommendation: dict, generated_fix: str) -> tuple[str, str]:
     fix_type = detect_fix_type(recommendation, generated_fix)
     extension = get_file_extension(file_path)
 
-    if fix_type == "title" and extension in {"js", "jsx", "ts", "tsx"}:
-        extracted_title = extract_tag_text(generated_fix, "title")
-        if extracted_title:
-            return replace_or_insert_react_title(content, extracted_title), fix_type
+    if extension in {"js", "jsx", "ts", "tsx"}:
+
+        # ✅ NEXT.JS TITLE / META dans metadata
+        if "export const metadata" in content:
+
+            if fix_type == "title":
+                match = re.search(
+                    r'title:\s*["\'](.*?)["\']',
+                    generated_fix,
+                    re.IGNORECASE | re.DOTALL,
+                )
+
+                if match:
+                    extracted_title = match.group(1).strip()
+
+                    if "title:" in content:
+                        return content, fix_type
+
+                    return (
+                        content.replace(
+                            "export const metadata = {",
+                            f'export const metadata = {{\n  title: "{extracted_title}",',
+                            1
+                        ),
+                        fix_type
+                    )
+
+            if fix_type == "meta":
+                match = re.search(
+                    r'description:\s*["\'](.*?)["\']',
+                    generated_fix,
+                    re.IGNORECASE | re.DOTALL,
+                )
+
+                if match:
+                    extracted_desc = match.group(1).strip()
+
+                    if "description:" in content:
+                        return content, fix_type
+
+                    return (
+                        content.replace(
+                            "export const metadata = {",
+                            f'export const metadata = {{\n  description: "{extracted_desc}",',
+                            1
+                        ),
+                        fix_type
+                    )
+
+        # ✅ H1 dans le JSX, pas dans metadata
+        if fix_type == "h1":
+            extracted_h1 = extract_tag_text(generated_fix, "h1")
+
+            if extracted_h1:
+                if "<h1" in content.lower():
+                    return content, fix_type
+
+                if "return (\n    <>" in content:
+                    return (
+                        content.replace(
+                            "return (\n    <>",
+                            f"return (\n    <>\n      <h1>{extracted_h1}</h1>",
+                            1
+                        ),
+                        fix_type
+                    )
+
+                if "return (\n  <>" in content:
+                    return (
+                        content.replace(
+                            "return (\n  <>",
+                            f"return (\n  <>\n    <h1>{extracted_h1}</h1>",
+                            1
+                        ),
+                        fix_type
+                    )
 
     return apply_generic_fix(content, recommendation, generated_fix), fix_type
-
 
 def build_unified_diff(old_content: str, new_content: str, file_path: str) -> str:
     return "".join(
@@ -319,7 +413,7 @@ def build_pull_request_body(recommendation: dict, file_path: str, fix_type: str,
 def github_login(request):
     state = secrets.token_urlsafe(16)
 
-    next_path = request.GET.get("next", "/dashboard")
+    next_path = sanitize_frontend_path(request.GET.get("next", "/dashboard"))
 
     github_oauth_states[state] = {
         "user_id": request.user.id,
@@ -351,7 +445,7 @@ def github_callback(request):
         return JsonResponse({"error": "state invalide"}, status=400)
 
     user_id = state_data.get("user_id")
-    next_path = state_data.get("next_path", "/dashboard")
+    next_path = sanitize_frontend_path(state_data.get("next_path", "/dashboard"))
 
     try:
         user = User.objects.get(id=user_id)
@@ -401,7 +495,39 @@ def github_callback(request):
 
     github_oauth_states.pop(state, None)
 
-    return redirect(f"{settings.FRONTEND_URL}{next_path}?github=connected")
+    callback_path = add_query_param_to_path(next_path, "github", "connected")
+    return redirect(f"{settings.FRONTEND_URL}{callback_path}")
+
+
+@api_view(["POST", "DELETE"])
+@permission_classes([IsAuthenticated])
+def github_disconnect(request):
+    try:
+        token_obj = request.user.github_token
+    except GitHubToken.DoesNotExist:
+        return Response({
+            "success": True,
+            "github_disconnected": True,
+            "revoked": False,
+            "message": "GitHub est déjà déconnecté",
+        })
+
+    revoked = False
+    revoke_status = "not_attempted"
+
+    try:
+        revoked, revoke_status = revoke_github_token(token_obj.access_token)
+    except requests.RequestException:
+        revoke_status = "github_unreachable"
+
+    token_obj.delete()
+
+    return Response({
+        "success": True,
+        "github_disconnected": True,
+        "revoked": revoked,
+        "revoke_status": revoke_status,
+    })
 
 
 # =========================================================

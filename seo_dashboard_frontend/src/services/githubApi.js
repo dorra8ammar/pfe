@@ -4,8 +4,13 @@ const authHeaders = () => ({
   Authorization: `Bearer ${localStorage.getItem("access")}`,
 });
 
-export const githubLogin = async () => {
-  const res = await api.get("/github/login/", { headers: authHeaders() });
+export const githubLogin = async (
+  nextPath = `${window.location.pathname}${window.location.search}`
+) => {
+  const params = new URLSearchParams({ next: nextPath || "/dashboard" });
+  const res = await api.get(`/github/login/?${params.toString()}`, {
+    headers: authHeaders(),
+  });
   return res.data;
 };
 
@@ -30,6 +35,13 @@ export const githubGetFile = async (payload) => {
 
 export const githubCreateBranchPr = async (payload) => {
   const res = await api.post("/github/create-branch-pr/", payload, {
+    headers: authHeaders(),
+  });
+  return res.data;
+};
+
+export const githubDisconnect = async () => {
+  const res = await api.post("/github/disconnect/", null, {
     headers: authHeaders(),
   });
   return res.data;
