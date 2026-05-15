@@ -425,6 +425,7 @@ def github_login(request):
         "redirect_uri": settings.GITHUB_REDIRECT_URI,
         "scope": "repo read:user",
         "state": state,
+        "prompt": "select_account",
     }
 
     auth_url = f"https://github.com/login/oauth/authorize?{urlencode(params)}"

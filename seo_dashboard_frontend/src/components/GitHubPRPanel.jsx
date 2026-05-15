@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import toast from "react-hot-toast";
 import {
   githubLogin,
@@ -8,6 +8,9 @@ import {
   githubCreateBranchPr,
 } from "../services/githubApi";
 
+const GITHUB_REPOS_LOADED_TOAST_ID = "github-pr-panel-repos-loaded";
+const GITHUB_REPOS_ERROR_TOAST_ID = "github-pr-panel-repos-error";
+
 function GitHubPRPanel({ recommendation, generatedFix, needsFix }) {
   const [repos, setRepos] = useState([]);
   const [branches, setBranches] = useState([]);
@@ -16,6 +19,7 @@ function GitHubPRPanel({ recommendation, generatedFix, needsFix }) {
   const [filePath, setFilePath] = useState("");
   const [filePreview, setFilePreview] = useState("");
   const [loading, setLoading] = useState(false);
+  const loadingReposRef = useRef(false);
 
   const repoObject = repos.find((r) => r.full_name === selectedRepo);
 
@@ -46,20 +50,28 @@ function GitHubPRPanel({ recommendation, generatedFix, needsFix }) {
     }
   };
 
-  const loadRepos = async () => {
+  const loadRepos = useCallback(async () => {
+    if (loadingReposRef.current) return;
+
+    loadingReposRef.current = true;
+
     try {
       const data = await githubRepos();
       setRepos(data);
-      toast.success("Dépôts chargés");
+      toast.success("Dépôts chargés", { id: GITHUB_REPOS_LOADED_TOAST_ID });
     } catch (error) {
       console.error(error);
-      toast.error("Impossible de charger les dépôts");
+      toast.error("Impossible de charger les dépôts", {
+        id: GITHUB_REPOS_ERROR_TOAST_ID,
+      });
+    } finally {
+      loadingReposRef.current = false;
     }
-  };
+  }, []);
 
   useEffect(() => {
     loadRepos();
-  }, []);
+  }, [loadRepos]);
 
   const handleRepoChange = async (value) => {
     setSelectedRepo(value);

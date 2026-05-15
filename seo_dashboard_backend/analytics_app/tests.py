@@ -1,11 +1,12 @@
 from unittest.mock import Mock, patch
+from urllib.parse import parse_qs, urlsplit
 
 from django.contrib.auth.models import User
 from django.test import override_settings
 from rest_framework.test import APIRequestFactory, APITestCase, force_authenticate
 
 from .models import GitHubToken
-from .views_github import github_disconnect
+from .views_github import github_disconnect, github_login
 
 
 @override_settings(
@@ -25,6 +26,11 @@ class GitHubDisconnectTests(APITestCase):
         request = self.factory.post("/api/github/disconnect/")
         force_authenticate(request, user=self.user)
         return github_disconnect(request)
+
+    def call_login(self):
+        request = self.factory.get("/api/github/login/")
+        force_authenticate(request, user=self.user)
+        return github_login(request)
 
     @patch("analytics_app.views_github.requests.delete")
     def test_disconnect_revokes_and_deletes_github_token(self, mock_delete):
@@ -52,3 +58,12 @@ class GitHubDisconnectTests(APITestCase):
         self.assertTrue(response.data["success"])
         self.assertTrue(response.data["github_disconnected"])
         mock_delete.assert_not_called()
+
+    def test_login_forces_github_account_picker(self):
+        response = self.call_login()
+
+        self.assertEqual(response.status_code, 200)
+
+        query = parse_qs(urlsplit(response.data["auth_url"]).query)
+
+        self.assertEqual(query["prompt"], ["select_account"])

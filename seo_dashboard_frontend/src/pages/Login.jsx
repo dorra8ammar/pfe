@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useNavigate, Link } from "react-router-dom";
 import api from "../services/api";
+import { clearLocalSession } from "../utils/authStorage";
 import toast from "react-hot-toast";
 
 function Login() {
@@ -31,6 +32,7 @@ function Login() {
         credential: response.credential,
       });
 
+      clearLocalSession();
       localStorage.setItem("access", res.data.access);
       localStorage.setItem("refresh", res.data.refresh);
 
@@ -114,6 +116,7 @@ function Login() {
         password,
       });
 
+      clearLocalSession();
       localStorage.setItem("access", response.data.access);
       localStorage.setItem("refresh", response.data.refresh);
 

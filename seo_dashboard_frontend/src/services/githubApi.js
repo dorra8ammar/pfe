@@ -1,7 +1,7 @@
 import api from "./api";
 
-const authHeaders = () => ({
-  Authorization: `Bearer ${localStorage.getItem("access")}`,
+const authHeaders = (accessToken = localStorage.getItem("access")) => ({
+  Authorization: `Bearer ${accessToken}`,
 });
 
 export const githubLogin = async (
@@ -40,9 +40,9 @@ export const githubCreateBranchPr = async (payload) => {
   return res.data;
 };
 
-export const githubDisconnect = async () => {
+export const githubDisconnect = async (accessToken = localStorage.getItem("access")) => {
   const res = await api.post("/github/disconnect/", null, {
-    headers: authHeaders(),
+    headers: authHeaders(accessToken),
   });
   return res.data;
 };

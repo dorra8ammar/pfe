@@ -2,16 +2,10 @@ import { Link, useLocation } from "react-router-dom";
 import { useState, useEffect, useCallback } from "react";
 import api from "../services/api";
 import { githubDisconnect } from "../services/githubApi";
+import { clearLocalSession } from "../utils/authStorage";
 import { useTheme } from "../context/useTheme";
 import toast from "react-hot-toast";
 import { Bell, Settings } from "lucide-react";
-
-const clearGitHubStorage = () => {
-  localStorage.removeItem("seomind_github_connected_at");
-  localStorage.removeItem("github_panel_open");
-  localStorage.removeItem("github_selected_repo");
-  localStorage.removeItem("github_selected_branch");
-};
 
 function Navbar() {
   const location = useLocation();
@@ -19,30 +13,26 @@ function Navbar() {
 
   const [token, setToken] = useState(null);
   const [loading, setLoading] = useState(true);
-  const [user, setUser] = useState(null);
   const [isSuperAdmin, setIsSuperAdmin] = useState(false);
   const [pendingUsersCount, setPendingUsersCount] = useState(0);
 
   const handleLogout = useCallback(async () => {
-    if (localStorage.getItem("access")) {
+    const accessToken = localStorage.getItem("access");
+
+    if (accessToken) {
       try {
-        await githubDisconnect();
+        await githubDisconnect(accessToken);
       } catch (error) {
         console.error("Erreur déconnexion GitHub:", error);
       }
     }
 
-    localStorage.removeItem("access");
-    localStorage.removeItem("refresh");
-    localStorage.removeItem("user");
-    clearGitHubStorage();
-    sessionStorage.clear();
+    clearLocalSession();
 
     setToken(null);
-    setUser(null);
     setIsSuperAdmin(false);
     setPendingUsersCount(0);
-    toast.success("Déconnexion réussie.");
+    toast.success("Déconnexion réussie.", { id: "logout-success" });
     if (location.pathname !== "/login") {
       window.location.replace("/login");
     }
@@ -76,7 +66,6 @@ function Navbar() {
 
     if (!currentToken) {
       setToken(null);
-      setUser(null);
       setIsSuperAdmin(false);
       setPendingUsersCount(0);
       setLoading(false);
@@ -96,8 +85,6 @@ function Navbar() {
         });
         console.log("AUTH ME RESPONSE:", res.data);
 
-        setUser(res.data);
-
         const isAdmin = res.data.is_superuser === true;
         setIsSuperAdmin(isAdmin);
 
@@ -114,7 +101,6 @@ function Navbar() {
           return;
         }
 
-        setUser(null);
         setIsSuperAdmin(false);
         setPendingUsersCount(0);
       } finally {

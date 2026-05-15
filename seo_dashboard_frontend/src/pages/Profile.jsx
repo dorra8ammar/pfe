@@ -1,15 +1,9 @@
 import { useEffect, useState } from "react";
 import api from "../services/api";
 import { githubDisconnect } from "../services/githubApi";
+import { clearLocalSession } from "../utils/authStorage";
 import toast from "react-hot-toast";
 import AdminDashboard from "./AdminDashboard";
-
-const clearGitHubStorage = () => {
-  localStorage.removeItem("seomind_github_connected_at");
-  localStorage.removeItem("github_panel_open");
-  localStorage.removeItem("github_selected_repo");
-  localStorage.removeItem("github_selected_branch");
-};
 
 function Profile() {
   const [user, setUser] = useState(null);
@@ -70,21 +64,19 @@ function Profile() {
   };
 
   const handleLogout = async () => {
-    if (localStorage.getItem("access")) {
+    const accessToken = localStorage.getItem("access");
+
+    if (accessToken) {
       try {
-        await githubDisconnect();
+        await githubDisconnect(accessToken);
       } catch (error) {
         console.error("Erreur déconnexion GitHub:", error);
       }
     }
 
-    localStorage.removeItem("access");
-    localStorage.removeItem("refresh");
-    localStorage.removeItem("user");
-    clearGitHubStorage();
-    sessionStorage.clear();
+    clearLocalSession();
 
-    toast.success("Déconnexion réussie.");
+    toast.success("Déconnexion réussie.", { id: "logout-success" });
     window.location.replace("/login");
   };
 

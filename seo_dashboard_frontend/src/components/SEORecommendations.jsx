@@ -1,9 +1,12 @@
- import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import api from "../services/api";
 import toast from "react-hot-toast";
 
 const GITHUB_CONNECTED_MESSAGE = "SEOMIND_GITHUB_CONNECTED";
 const GITHUB_CONNECTED_STORAGE_KEY = "seomind_github_connected_at";
+const GITHUB_CONNECTED_TOAST_ID = "github-connected-success";
+const GITHUB_REPOS_LOADED_TOAST_ID = "github-repos-loaded";
+const GITHUB_REPOS_ERROR_TOAST_ID = "github-repos-error";
 
 const priorityConfig = {
   high: { label: "Priorité haute", color: "#dc2626", bg: "#fee2e2" },
@@ -131,6 +134,8 @@ function SEORecommendations({ websiteId, token }) {
   const [filePath, setFilePath] = useState("");
   const [connectingGithub, setConnectingGithub] = useState(false);
   const [loadingGithub, setLoadingGithub] = useState(false);
+  const githubConnectionHandledRef = useRef(false);
+  const loadingReposRef = useRef(false);
 
   const authHeaders = {
     Authorization: `Bearer ${token || localStorage.getItem("access")}`,
@@ -323,6 +328,10 @@ const connectGithub = async () => {
 
   try {
     setConnectingGithub(true);
+    githubConnectionHandledRef.current = false;
+    toast.dismiss(GITHUB_CONNECTED_TOAST_ID);
+    toast.dismiss(GITHUB_REPOS_LOADED_TOAST_ID);
+
     popup = window.open(
       "",
       "seomind_github_oauth",
@@ -370,21 +379,36 @@ const connectGithub = async () => {
   }
 };
 
-  const loadRepos = async () => {
+  const loadRepos = useCallback(async () => {
+    if (loadingReposRef.current) return;
+
+    loadingReposRef.current = true;
+
     try {
-      const res = await api.get("/github/repos/", { headers: authHeaders });
+      const res = await api.get("/github/repos/", {
+        headers: {
+          Authorization: `Bearer ${token || localStorage.getItem("access")}`,
+        },
+      });
       setRepos(res.data || []);
-      toast.success("Dépôts chargés");
+      toast.success("Dépôts chargés", { id: GITHUB_REPOS_LOADED_TOAST_ID });
     } catch (error) {
       console.error(error);
-      toast.error("Connecte GitHub d'abord");
+      toast.error("Connecte GitHub d'abord", { id: GITHUB_REPOS_ERROR_TOAST_ID });
+    } finally {
+      loadingReposRef.current = false;
     }
-  };
+  }, [token]);
 
   useEffect(() => {
     const finishGithubConnection = () => {
+      if (githubConnectionHandledRef.current) return;
+
+      githubConnectionHandledRef.current = true;
       setConnectingGithub(false);
-      toast.success("GitHub connecté avec succès");
+      toast.success("GitHub connecté avec succès", {
+        id: GITHUB_CONNECTED_TOAST_ID,
+      });
       loadRepos();
     };
 
@@ -408,7 +432,7 @@ const connectGithub = async () => {
       window.removeEventListener("message", handleGithubConnected);
       window.removeEventListener("storage", handleGithubStorage);
     };
-  }, []);
+  }, [loadRepos]);
 
   const loadBranches = async (fullName) => {
     setSelectedRepo(fullName);
